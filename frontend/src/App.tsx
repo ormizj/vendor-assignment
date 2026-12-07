@@ -4,6 +4,7 @@ import { CartProvider } from './features/cart/CartProvider'
 import { CustomerPicker } from './features/checkout/CustomerPicker'
 import { CustomersProvider } from './features/checkout/CustomersProvider'
 import { ReviewPage } from './features/checkout/ReviewPage'
+import { OrderPage } from './features/orders/OrderPage'
 import { ShopPage } from './features/products/ShopPage'
 
 /** The providers, the header and the routes (ASSESSMENTS.md D-43). The router is supplied by main.tsx. */
@@ -21,6 +22,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<ShopPage />} />
             <Route path="/review" element={<ReviewPage />} />
+            <Route path="/orders/:orderId" element={<OrderPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </main>

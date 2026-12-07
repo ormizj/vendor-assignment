@@ -1,4 +1,5 @@
 import { Link } from 'react-router'
+import type { ApiError } from '../../api/client'
 import { EmptyState } from '../../components/EmptyState'
 import { ErrorMessage } from '../../components/ErrorMessage'
 import { OrderBreakdown } from '../../components/OrderBreakdown'
@@ -6,17 +7,20 @@ import { PageHeading } from '../../components/PageHeading'
 import { Spinner } from '../../components/Spinner'
 import { useCart } from '../cart/useCart'
 import { useChosenCustomer, useCustomers } from './useCustomers'
+import { usePlaceOrder } from './usePlaceOrder'
 import { quoteInput, useQuote } from './useQuote'
 
 /**
- * Frontend 4: the order as the server will price it, grouped by vendor, before it is placed. The page
- * asks for a fresh quote when it opens, so it never shows figures the cart computed earlier (D-44).
+ * Frontend 4 and 5: the order as the server will price it, grouped by vendor, and the button that places
+ * it. The page asks for a fresh quote when it opens, so it never shows figures from an earlier cart (D-44).
  */
 export function ReviewPage() {
   const { cart } = useCart()
   const customer = useChosenCustomer()
   const customers = useCustomers()
-  const quote = useQuote(quoteInput(cart, customer), 0)
+  const input = quoteInput(cart, customer)
+  const quote = useQuote(input, 0)
+  const submit = usePlaceOrder()
 
   return (
     <div className="review-page">
@@ -69,10 +73,42 @@ export function ReviewPage() {
           calculated by the server.
         </p>
         <OrderBreakdown quote={quote.data} isUpdating={quote.isLoading} />
-        <p>
+        <div className="place-order">
+          {submit.error !== undefined && <SubmitError error={submit.error} onRetry={retry} />}
+          <button
+            type="button"
+            className="primary"
+            disabled={input === null || quote.isLoading || submit.isPending}
+            onClick={retry}
+          >
+            {submit.isPending ? 'Placing order…' : 'Place order'}
+          </button>
           <Link to="/">Back to the cart</Link>
-        </p>
+        </div>
       </>
     )
   }
+
+  function retry() {
+    if (input !== null) submit.placeOrder(input)
+  }
+}
+
+/**
+ * Why the order wasn't placed. A 422 means the cart must change first. Anything else may have reached the
+ * server, so the retry sends the same Idempotency-Key and can't place the order twice (D-38, D-47).
+ */
+function SubmitError({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
+  if (error.status === 422) {
+    return <ErrorMessage error={error} title="Your order wasn't placed." />
+  }
+
+  return (
+    <ErrorMessage
+      error={error}
+      title="We couldn't confirm your order. Retrying is safe: it won't be placed twice."
+      onRetry={onRetry}
+      retryLabel="Retry placing the order"
+    />
+  )
 }

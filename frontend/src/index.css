@@ -392,3 +392,21 @@ a.button.primary {
 .line-items .discount-list li {
   justify-content: flex-start;
 }
+
+.place-order,
+.order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1rem;
+  margin: 1rem 0;
+}
+
+.place-order .error-message {
+  flex-basis: 100%;
+}
+
+.order-meta {
+  color: var(--muted);
+}

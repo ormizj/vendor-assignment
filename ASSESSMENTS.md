@@ -1229,9 +1229,15 @@ request may already have committed. The user chose to implement the key rather t
 per sub-order). A retried submit must still mean one order and one notification per vendor. Frontend 5
 (submit the order) is the caller.
 
-**How the SPA uses it** (`60-react.md`): the review step makes one key with `crypto.randomUUID()` and sends
-it with every submit attempt from that review. A change to the cart or the customer makes a new key, because
-it is a new order.
+**How the SPA uses it** (`60-react.md`, D-45):
+- **Where the key lives:** in the cart's state, as `checkout_key`.
+- **When it is made:** the first time a cart is submitted, with `crypto.randomUUID()`.
+- **Retries send the same key,** a retry after a timeout or a network error included. The key is saved in
+  `localStorage` with the cart, so the same key is sent even after a reload.
+- **A change makes a new key:** changing the lines or the customer clears the key, because it is a new
+  order, and the next submit makes a new one.
+- **A successful order** clears the cart, and its key with it. Ordering the same goods again later is a new
+  order with a new key, not a replay.
 
 **Worked example** (the seeded reference cart from Dana Loyal, who has 3 orders):
 | Two submits | No key | The same key twice | The same key, then another cart |
@@ -1692,7 +1698,11 @@ example) starts with no customer chosen.
 who is buying. Making the choice explicit shows a reviewer where the loyalty discount comes from: choosing
 Noah New and then Dana Loyal moves the total from 30300 to 28785.
 
-**Trade-offs:** One extra click before the first price. The customer list is loaded once per page load.
+**The list is loaded again after each order,** because an order changes `orders_count`, and can change
+`is_loyal`. Noah New's third order makes him "Noah New (loyal customer)" in the picker, and his next quote
+includes "Loyal customer −5%" (D-07, D-18).
+
+**Trade-offs:** One extra click before the first price.
 
 ## D-47: Where API errors appear, and the limits the inputs enforce
 **Decision:** The SPA shows the API's own messages. They are Laravel's English validation messages, such
@@ -1705,6 +1715,10 @@ be ordered yet." Where each message appears depends on its field:
 | `customer_id` (422) | an unknown customer | at the foot of the cart |
 | no response (status 0) | "Could not reach the server. …" | where the request was made, with Retry |
 | 5xx, or a body that isn't JSON | "The server had a problem. Please try again." | the same, with Retry |
+| any 422 on Place order | the cart became invalid since its quote, or `idempotency_key` | above the button, as "Your order wasn't placed.", with no retry: the cart has to change first |
+| status 0 or 5xx on Place order | a timeout | "We couldn't confirm your order. Retrying is safe: it won't be placed twice.", with a retry that sends the same Idempotency-Key (D-38) |
+| 404 on an order | `{"message": "Order not found."}` (D-27) | on the order page, with no retry |
+| an order URL that isn't 1–18 digits | `/orders/abc` | "Order not found.", without calling the API, whose route would answer with Laravel's route-not-found text |
 
 The cart's "Review order" link is hidden while the cart has a 422. The review page shows the messages with
 a link back to the cart, where they appear next to their lines.
