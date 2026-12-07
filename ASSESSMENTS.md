@@ -920,7 +920,8 @@ code has to check for one.
 levels, and the server derives both from the same discounts.
 
 ## D-34: A cart has at most 500 lines
-**Decision:** `CartRequest` validates `items` as `required|array|min:1|max:500` (`CartRequest::MAX_LINES`).
+**Decision:** `CartRequest` validates `items` with `max:500` (`CartRequest::MAX_LINES`). The full rule is now
+`bail|required|array|list|min:1|max:500`: `list` came with D-37 and `bail` after it.
 A longer cart gets 422 on `items`: "The items field must not have more than 500 items."
 
 **Context:** A backend audit found that D-21 caps the quantity on a line but nothing capped the number of
@@ -1083,8 +1084,8 @@ commit bodies and `20-laravel.md`. They decide what fails loudly, so a reviewer 
 
 ## D-37: Ids and quantities must be JSON integers, and `items` must be a list
 **Decision:** `CartRequest` validates `customer_id`, `items.*.product_id` and `items.*.quantity` with
-`integer:strict`, and `items` with `list`. `customer_id` also gets `bail`, as `product_id` already had, so each
-bad id gets one message.
+`integer:strict`, and `items` with `list`. `customer_id` and `items` also get `bail`, as `product_id` already
+had, so each bad id, or an `items` that isn't an array, gets one message.
 
 **Context:** The backend audit sent unusual JSON to the cart endpoints. Laravel's default `integer` rule
 checks PHP's `FILTER_VALIDATE_INT`, not the value's type, so it accepted `"12"`, `12.0` and `true`, and the

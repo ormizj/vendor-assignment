@@ -70,7 +70,7 @@ describe('Cart validation', function () {
             ->and(array_keys($errors))->toContain($errorKey);
 
         if ($message !== null) {
-            // `bail` on product_id: each bad product id gets exactly one message.
+            // `bail` on customer_id, items and product_id: each bad value gets exactly one message.
             expect($errors[$errorKey])->toBe([$message]);
         }
 
@@ -185,6 +185,11 @@ describe('Cart validation', function () {
             fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => ['first' => ['product_id' => $ids['offered'], 'quantity' => 1]]],
             'items',
             'The items field must be a list.',
+        ],
+        'items as a string' => [
+            fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => 'abc'],
+            'items',
+            'The items field must be an array.',
         ],
     ]);
 

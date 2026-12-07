@@ -25,7 +25,7 @@ class CartRequest extends FormRequest
         // for items. bail: each bad id gets exactly one message.
         return [
             'customer_id' => ['bail', 'required', 'integer:strict', 'exists:customers,id'],
-            'items' => ['required', 'array', 'list', 'min:1', 'max:'.self::MAX_LINES],
+            'items' => ['bail', 'required', 'array', 'list', 'min:1', 'max:'.self::MAX_LINES],
             // A repeated id is rejected, not merged (D-14).
             'items.*.product_id' => ['bail', 'required', 'integer:strict', 'distinct', 'exists:products,id', new HasAvailableOffer],
             // An input-sanity limit (D-21). The order subtotal cap keeps the discount maths inside 64-bit integers (D-28).
