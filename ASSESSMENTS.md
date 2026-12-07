@@ -1453,3 +1453,43 @@ between requests, as many storefronts do, or receives it complete.
 - Each quote sends the whole cart again: at most 500 lines, about 15 KB (D-34).
 - **Upgrade path:** cart endpoints that store the lines and pass them to the same `CartInput`. The pipeline
   doesn't change.
+
+## D-42: Frontend stack and tooling
+**Decision:**
+- **The app** starts from the default `create-vite` react-ts template: Vite 8, React 19 and TypeScript. It
+  is committed unchanged, then pruned in a separate commit, as the backend skeleton was (D-13).
+- **TypeScript** runs with `strict` and `noUncheckedIndexedAccess`, so `errors['items.0.quantity']` is typed
+  `string[] | undefined`.
+- **Linting:** ESLint with the react-hooks rules, plus Prettier with `eslint-config-prettier`.
+  `npm run lint` runs both (`eslint . && prettier --check .`), so the definition of done keeps its four
+  commands (`80-workflow.md`).
+- **Tests:** Vitest with React Testing Library, user-event, jest-dom and jsdom. Tests mock the API at the
+  `api/client.ts` boundary (`50-testing.md`).
+- **Styling:** one plain stylesheet. No CSS framework and no component library.
+- **Node:** `package.json` declares `^22.22.2 || ^24.15.0 || >=26.0.0`. That is jsdom 31's range, the
+  strictest of the dev tools.
+
+**Context:** The brief asks for "a simple frontend application using React" with "clean structure, API
+integration, usability, and basic loading/error states", not production polish. `60-react.md` asks for
+strict TypeScript, ESLint with the react-hooks rules, Prettier, and as few dependencies as possible.
+
+**Options considered:**
+| Choice | Taken | Rejected |
+|---|---|---|
+| Linter | ESLint, which runs the official react-hooks plugin that `60-react.md` names | Oxlint, the template's new default: faster, but the official plugin runs only in ESLint |
+| Test runner | Vitest: it shares the Vite config and transforms, and runs Jest-style tests | Jest: a second transform pipeline (Babel or ts-jest) for the same code |
+| DOM | jsdom, the environment most Testing Library examples assume | happy-dom: faster, but a less complete DOM |
+| Styling | one CSS file, semantic HTML | Tailwind, CSS Modules, a component kit: setup or dependencies a page of tables and forms doesn't need |
+
+**Precedent:** `create-vite` is the setup React's own documentation lists for building a React app without
+a framework. Vitest is the test runner built for Vite, and React Testing Library is the usual choice
+for testing React components by what the user sees.
+
+**Why:** Every tool is the default of the ecosystem the app already uses, so a reviewer sees nothing
+unusual. Putting Prettier inside `lint` means one command catches both lint and formatting, and
+`noUncheckedIndexedAccess` makes lookups in the 422 `errors` map type-safe.
+
+**Trade-offs:**
+- The newest Vitest and jsdom need a newer Node than the README used to ask for: 22.22.2 or later, or
+  24.15 or later, instead of 20.
+- The plain stylesheet means the UI is functional rather than polished, which is what the brief asks for.

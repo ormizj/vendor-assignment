@@ -10,7 +10,8 @@ lifecycle, the data model, the pricing and discount pipeline, and the vendor not
 ## Prerequisites
 - PHP 8.4.1 or newer and Composer (`composer.lock` pins Symfony 8.2 and Pest 5, which need it). The quickest install on macOS is Laravel's
   [php.new](https://php.new): `/bin/bash -c "$(curl -fsSL https://php.new/install/mac/8.4)"`
-- Node.js 20 or later (for the frontend)
+- Node.js 24.15 or later, or 22.22.2 or later on the 22 line (for the frontend; Vitest 5 and jsdom 31
+  need it)
 - No database server: the backend uses SQLite, and the queue uses the `database` driver.
 
 ## Backend
@@ -108,4 +109,22 @@ vendor/bin/phpstan analyse --memory-limit=1G
 ```
 
 ## Frontend
-Not scaffolded yet.
+The frontend needs the API from the steps above. In another terminal:
+```sh
+cd frontend
+npm install
+npm run dev                  # http://localhost:5173
+```
+
+The dev server forwards every `/api` request to `http://127.0.0.1:8000`, where `php artisan serve`
+listens, so the browser sees one origin and there is no CORS setup and no API URL to configure
+(ASSESSMENTS.md D-30).
+
+### Tests and quality checks
+```sh
+cd frontend
+npm run lint                 # ESLint, then Prettier --check
+npm run typecheck
+npm test -- --run
+npm run build
+```
