@@ -1501,7 +1501,8 @@ stored cart would need the same reads to show its prices, so the comparison abov
 ## D-42: Frontend stack and tooling
 **Decision:**
 - **The app** starts from the default `create-vite` react-ts template: Vite 8, React 19 and TypeScript. It
-  is committed unchanged, then pruned in a separate commit, as the backend skeleton was (D-13).
+  is committed unchanged, as the backend skeleton was (D-13). It is pruned in the next commit, which also
+  adds the test and formatting tooling and the `/api` proxy.
 - **TypeScript** runs with `strict` and `noUncheckedIndexedAccess`, so `errors['items.0.quantity']` is typed
   `string[] | undefined`.
 - **Linting:** ESLint with the react-hooks rules, plus Prettier with `eslint-config-prettier`.
@@ -1654,6 +1655,26 @@ type 3 quantities, then open the review):
 - **Two copies of the price on screen.** The cart and the review page each ask for their own quote. They
   can't disagree for the same cart, because both come from the same pipeline.
 
+**"Applicable discounts" (Frontend 3) means the discounts that apply to this cart.** The cart, the review
+and the order show the discounts in the server's response: the rules that apply to these lines, for this
+customer. The product list advertises none. The user chose this reading.
+- **Worked example:** Ballpoint pens (10-pack) are listed at $4.00 from Vendor C. "10+ units −5%" (−$2.00)
+  appears on the cart line when the quantity reaches 10, and not before.
+- **Real-world precedent:** Shopify applies automatic discounts in the cart and at checkout; a badge on the
+  product page is something a theme adds itself. Amazon Business, by contrast, shows quantity-discount
+  tiers on the product page.
+- **Rejected:** advertising the rules on the product list, for example "10+ units −5%" on every row and
+  "Electronics −10%" on the USB-C cable. The API has no endpoint that describes its rules. The SPA would
+  need a new `GET /api/discounts`, or its own copy of the thresholds and rates: a second copy of the policy,
+  which would drift from `config/discounts.php` (D-05).
+- **Adding it later:** a `describe()` method on `DiscountRuleInterface`, a `GET /api/discounts` that lists
+  what each rule returns, and a hint on the product list.
+
+**The cart keeps its lines in the order they were added; the review groups them by vendor.**
+- **Why:** a line stays where it is while its quantity changes, and a 422 on `items.N` belongs to line N
+  with no lookup (D-47). The review is where the order is confirmed, so it shows the split into vendor
+  sub-orders (Backend 4), with each vendor's totals.
+
 ## D-45: The cart is saved in `localStorage`
 **Decision:**
 - **What is saved:** the cart reducer's whole state, under the key `vendor-assignment.cart.v1`.
@@ -1756,7 +1777,9 @@ be ordered yet." Where each message appears depends on its field:
 | `items` (422) | "The order subtotal must not exceed $999,999.99." (D-28) | at the foot of the cart, and on the review page |
 | `customer_id` (422) | an unknown customer | at the foot of the cart |
 | no response (status 0) | "Could not reach the server. …" | where the request was made, with Retry |
-| 5xx, or a body that isn't JSON | "The server had a problem. Please try again." | the same, with Retry |
+| 5xx | the API's own `message`: "Server Error" with `APP_DEBUG=false`, the exception's text locally (D-40) | the same, with Retry |
+| a body that isn't JSON (a proxy's HTML page) | from the status: "The server had a problem. Please try again." for 5xx, "Not found." for 404, "The request failed (HTTP n)." otherwise | the same, with Retry |
+| a 2xx without `data` | "The server sent an unexpected response." | the same, with Retry |
 | any 422 on Place order | the cart became invalid since its quote, or `idempotency_key` | above the button, as "Your order wasn't placed.", with no retry button: the cart has to change first (pressing Place order again sends the same refused cart and gets the same 422). An `items.N.*` message also appears under that product, in its vendor group |
 | status 0 or 5xx on Place order | a timeout | "We couldn't confirm your order. Retrying is safe: it won't be placed twice.", with a retry that sends the same Idempotency-Key (D-38) |
 | 404 on an order | `{"message": "Order not found."}` (D-27) | on the order page, with no retry |
@@ -1794,8 +1817,8 @@ limit) on that line. Browsers do the same for `<input min max>`: a value out of 
 validation rule needs no frontend change.
 
 **While an order is being placed,** the review page hides its "Back to the cart" link, so the obvious
-way out doesn't hide the outcome of an order that may already be placed. The submit is a `<form>`, so
-pressing Enter also places the order.
+way out doesn't hide the outcome of an order that may already be placed. The submit is a `<form>`
+with a submit button, the semantic HTML `60-react.md` asks for.
 
 **A failed submit's message belongs to the cart it was sent for.** It is shown only while the cart still
 holds the key it was sent with (`checkout_key`, D-38). Changing the lines or the customer clears the key,
@@ -1868,7 +1891,8 @@ polling and no push.
 **Each page's `<h1>` takes focus when the page opens** (`PageHeading`).
 - **Why:** after a client-side navigation, a keyboard or screen-reader user would otherwise stay on the
   link they used, on a page that has changed underneath them. Moving focus to the new heading is the usual
-  practice for single-page apps, and it is what a full page load does by itself.
+  practice for single-page apps, and it puts the reader at the top of the new page, where a full page
+  load starts them.
 
 **A discount is shown by the server's `label` and `amount`.** The SPA never branches on `rule_key`, which
 it uses only as a React key, and it doesn't read `scope`.
@@ -1878,3 +1902,32 @@ it uses only as a React key, and it doesn't read `scope`.
   on the review and on the order with no SPA change, because all four show discounts through the same
   `DiscountList` and `Totals`. A cart test shows a rule the seeded API doesn't have, "Winter sale −3%",
   from its label and amount alone.
+
+**A failed Refresh status replaces the order with the error and a retry.**
+- **Why:** `useRequest` clears its data on an error (D-42). The cart needs that: a cart whose quote was
+  refused must not go on showing prices. The order page uses the same hook, so the order is hidden until a
+  retry succeeds.
+- **Trade-off:** keeping the last order on screen under the error would take a hook option that keeps stale
+  data for one caller, or a copy of the order kept by the page. A refresh fails only when the API can't be
+  reached or answers with an error, and the retry brings the order back.
+
+**Place order is disabled while the review's quote is loading.**
+- **Why:** the button sends the cart that the figures on screen were priced for. While a new quote loads
+  (after a customer change, say), the figures shown belong to the previous cart, so the customer would be
+  placing an order they haven't seen priced.
+
+**A row that would read $0.00 is left out.** "Vendor discounts" is hidden for a vendor with no discount,
+and "Total discounts" for an order with none. In the review and order tables, a line with no discount
+says "None".
+- **Why:** a −$0.00 row says nothing and makes the customer look for a discount that isn't there. The
+  server records no 0¢ discount either (D-25).
+
+**Responses aren't validated at runtime.** `api/client.ts` checks only that a success has a `data` key,
+then trusts `api/types.ts`.
+- **Why:** the only server is the API in the same repository. The change discipline in
+  `70-api-contract.md` updates the Resources, the types and the tests in one commit, and the fixtures were
+  captured from the seeded API.
+- **Rejected:** a schema library such as Zod. It would be a dependency and a second description of every
+  response, kept in step with `types.ts` by hand.
+- **Trade-off:** a server that broke the contract would fail inside a component, not at the client
+  boundary.

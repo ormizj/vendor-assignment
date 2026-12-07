@@ -151,13 +151,17 @@ frontend/src/
 ```
 
 The frontend decisions are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
+- D-09: prices come from a quote endpoint, never from the frontend
+- D-41: the cart lives in the browser and is sent whole with each request
 - D-42: the stack and tooling
 - D-43: one URL per screen
-- D-44: the live quote in the cart
+- D-44: the live quote in the cart, and what "applicable discounts" means
 - D-45: the saved cart
 - D-46: the customer picker
 - D-47: where errors appear
-- D-48: refreshing the order status, times, the catalogue currency and focus
+- D-48: smaller conventions: refreshing the order status, times, the catalogue currency, focus,
+  discounts shown by the server's label (so a new rule needs no frontend change), and no runtime
+  response validation
 
 ### Tests and quality checks
 ```sh
