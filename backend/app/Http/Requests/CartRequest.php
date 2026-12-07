@@ -15,12 +15,15 @@ use Illuminate\Foundation\Http\FormRequest;
  */
 class CartRequest extends FormRequest
 {
+    /** The most lines a cart may have: Shopify's cart limit (D-34). */
+    public const int MAX_LINES = 500;
+
     /** @return array<string, mixed> */
     public function rules(): array
     {
         return [
             'customer_id' => ['required', 'integer', 'exists:customers,id'],
-            'items' => ['required', 'array', 'min:1'],
+            'items' => ['required', 'array', 'min:1', 'max:'.self::MAX_LINES],
             // bail: each bad product id gets exactly one message. A repeated id is rejected, not merged (D-14).
             'items.*.product_id' => ['bail', 'required', 'integer', 'distinct', 'exists:products,id', new HasAvailableOffer],
             // An input-sanity limit (D-21). The order subtotal cap keeps the discount maths inside 64-bit integers (D-28).

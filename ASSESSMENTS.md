@@ -742,8 +742,8 @@ then competes with the category rule like any line rule (D-06).
 That leaves three questions: the quantity of what (one line, or the whole cart), how several thresholds
 combine, and what a threshold gives (a percentage, or a new unit price).
 
-**Worked example** (seed prices: Notebook 500¢ and Ballpoint pens 400¢, both Stationery; 10 or more units
-get 5%):
+**Worked example** (seed prices: Notebook 500¢ and Ballpoint pens (10-pack) 400¢, both Stationery; a unit is
+one catalogue item, so a pack counts once; 10 or more units get 5%):
 | Policy | 6 × Notebook + 5 × Pens: 11 units, 5000¢ | Total |
 |---|---|---|
 | **Per line (chosen)** | neither line reaches 10 units | **5000** |
@@ -773,8 +773,8 @@ With two tiers (10 or more units 5%, 50 or more 10%) on one line of 60 units at 
   quantity rule compete with the category rule on the same terms.
 
 **Trade-offs:** A customer who buys 6 notebooks and 5 pens gets no bulk discount. A cart-wide quantity rule
-would be one `Order`-scope rule plus the cart's lines in `DiscountContext` (a new field, D-16), with no
-change to the engine's policy. A graduated scheme would change only this rule.
+would be one `Order`-scope rule plus the cart's lines in `DiscountContext` (a new field, D-16), which the
+engine would fill when it builds the order context; the stacking policy would not change. A graduated scheme would change only this rule.
 
 ## D-32: The catalogue shows each product's winning offer, not every offer
 **Decision:** `GET /api/products` returns each product with `best_offer: {vendor {id, name}, unit_price}`,
@@ -817,7 +817,8 @@ non-breaking change to the contract, and pagination is a `paginate()` call in `P
   `sub_orders[].status`. A quote **leaves those keys out**; it doesn't send them as `null`. In
   TypeScript, `Order extends Quote`.
 - Both carry a top-level `discounts[]`: the applied discounts grouped by `rule_key` and `label`, with the
-  amounts summed on the server, in the order each first appears (sub-orders by vendor id, then cart order).
+  amounts summed on the server, in the order each first appears (sub-orders by vendor id, then each line's
+  discounts in cart order).
   The quote builds it from the engine's results and the order from the stored item discounts, with the
   same `DiscountSummary` class.
 
@@ -855,4 +856,44 @@ code has to check for one.
 
 **Trade-offs:** The summary repeats what the items already say. That is deliberate, as in Shopify's two
 levels, and the server derives both from the same discounts.
+
+## D-34: A cart has at most 500 lines
+**Decision:** `CartRequest` validates `items` as `required|array|min:1|max:500` (`CartRequest::MAX_LINES`).
+A longer cart gets 422 on `items`: "The items field must not have more than 500 items."
+
+**Context:** A backend audit found that D-21 caps the quantity on a line but nothing capped the number of
+lines. Two costs follow from an unbounded list:
+- **Validation time grows with the cart.** Each line runs its own `exists` and `HasAvailableOffer` queries,
+  and Laravel's `distinct` compares every line with every other. Measured on this code, with an in-memory
+  database:
+
+  | Lines | Request body | Validation time |
+  |---|---|---|
+  | 500 | 15 KB | 0.07 s |
+  | 2,000 | 63 KB | 0.28 s |
+  | 10,000 | 321 KB | 2.05 s |
+- **One query has to hold every line.** `PriceResolver` reads all offers with one `whereIn`, one bound
+  parameter per line. Every line must name a real, distinct product, so today's catalogue of 8 products
+  can't reach it. But against a catalogue of more than 32,766 products, a cart naming them all would exceed
+  SQLite's limit on bound parameters (MySQL's is 65,535) and return a 500 instead of a 422.
+
+**Real-world precedent:**
+- Shopify's cart allows at most 500 line items.
+- commercetools sets no hard cap, but its large-cart guidance says to monitor carts of more than 500 line
+  items for size and response time.
+
+**Why:** 500 is the documented limit of the most common storefront platform, so no real cart is refused.
+It keeps the one `whereIn` far below every driver's parameter limit, and it gives the contract an explicit
+bound next to the quantity cap (D-21) and the subtotal cap (D-28).
+
+**Rejected:**
+- *100 lines:* faster to validate, but no major platform documents 100 as its limit, and B2B carts can be
+  longer.
+- *No cap:* it leaves an HTTP 500 reachable in principle, and a reviewer would ask why quantity is capped but the
+  number of lines isn't.
+
+**Trade-offs:** The cap is a contract bound, not a defence against a huge request. Laravel validates every
+`items.*` line even when the `items` rule itself has failed, so a 10,000-line request still costs about
+2 s before its 422. Request-size limits and rate limiting at the web server or proxy are the usual defence
+against that cost, and they are outside this API. A genuine cart of more than 500 lines has to be split.
 

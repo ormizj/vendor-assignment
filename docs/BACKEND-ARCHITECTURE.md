@@ -189,7 +189,7 @@ One FormRequest serves both cart endpoints, so the quote and the order accept ex
 | Field | Rules |
 |---|---|
 | `customer_id` | `required`, `integer`, `exists:customers,id` |
-| `items` | `required`, `array`, `min:1` |
+| `items` | `required`, `array`, `min:1`, `max:500` (`CartRequest::MAX_LINES`, Shopify's cart limit, D-34) |
 | `items.*.product_id` | `bail`, `required`, `integer`, `distinct` (duplicates are rejected, D-14), `exists:products,id`, and the `HasAvailableOffer` rule with the message "The product has no available offer." (D-26) |
 | `items.*.quantity` | `required`, `integer`, `min:1`, `max:9999` (D-21). The integer bound for the money maths is the order subtotal cap below, not this |
 
@@ -501,7 +501,7 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
 
 | Status | When | Source |
 |---|---|---|
-| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, empty `items`, unknown `customer_id`; a subtotal over $999,999.99 on `items` (D-28) | `CartRequest`, using Laravel's standard `{message, errors}` shape |
+| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, empty `items` or more than 500 lines (D-34), unknown `customer_id`; a subtotal over $999,999.99 on `items` (D-28) | `CartRequest`, using Laravel's standard `{message, errors}` shape |
 | 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, `whereNumber('order')`; JSON rendering in `bootstrap/app.php` |
 | 500 | An unexpected failure. The transaction rolls back and no job is queued | `APP_DEBUG=false` outside local, so no stack trace leaks |
 
@@ -536,7 +536,7 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order |
 | `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API (§6.3) |
 | `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); all three rule types in one order, with quantity and category each winning a line and a leftover loyalty cent (13062 / 4512 / 8550); the quantity threshold at 9 / 10 / 11 units; a leftover cent split across vendor sub-orders; price and name snapshots; loyalty from prior orders only |
-| `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset; every copy of a repeated id is flagged; the subtotal cap at $999,999.99 and one cent over |
+| `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset; every copy of a repeated id is flagged; the line cap (500 lines pass the count, 501 are rejected on `items`); the subtotal cap at $999,999.99 and one cent over |
 | `tests/Feature/Orders/QuoteCartTest.php` | the quote matches the placed order exactly and writes no rows |
 | `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way writes nothing and notifies nobody, which fails without `afterCommit()` or without the transaction |
 | `tests/Feature/Orders/ShowOrderTest.php` | the order shape; a JSON 404 "Order not found." for an unknown id |

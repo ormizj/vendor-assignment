@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Actions\QuoteCart;
+use App\Http\Requests\CartRequest;
 use App\Models\Category;
 use App\Models\Customer;
 use App\Models\Order;
@@ -175,6 +176,52 @@ describe('Cart validation', function () {
             'items.0.product_id' => ['The items.0.product_id field has a duplicate value.'],
             'items.1.product_id' => ['The items.1.product_id field has a duplicate value.'],
         ]);
+    })->with('cart endpoints');
+});
+
+/**
+ * A cart of `$lines` distinct lines naming products that don't exist: each line fails on its own, so a test
+ * can check the line-count rule without creating hundreds of products.
+ *
+ * @return array{customer_id: int, items: list<array{product_id: int, quantity: int}>}
+ */
+function lineCapPayload(int $lines): array
+{
+    return [
+        'customer_id' => Customer::factory()->create()->id,
+        'items' => array_map(fn (int $i): array => ['product_id' => 1_000_000 + $i, 'quantity' => 1], range(1, $lines)),
+    ];
+}
+
+describe('Cart line cap (D-34)', function () {
+    it('rejects a cart of more than 500 lines with 422 on items', function (string $endpoint) {
+        Queue::fake();
+
+        $errors = postJson($endpoint, lineCapPayload(CartRequest::MAX_LINES + 1))
+            ->assertUnprocessable()
+            ->json('errors');
+
+        expect($errors['items'] ?? null)->toBe(['The items field must not have more than 500 items.'])
+            ->and(validationRowCounts())->toBe([
+                'orders' => 0,
+                'sub_orders' => 0,
+                'order_items' => 0,
+                'order_item_discounts' => 0,
+                'jobs' => 0,
+            ]);
+        Queue::assertNothingPushed();
+    })->with('cart endpoints');
+
+    it('accepts 500 lines as far as the line count goes', function (string $endpoint) {
+        Queue::fake();
+
+        // The unknown products still fail one by one; only the count is under test here.
+        $errors = postJson($endpoint, lineCapPayload(CartRequest::MAX_LINES))
+            ->assertUnprocessable()
+            ->json('errors');
+
+        expect($errors)->not->toHaveKey('items')
+            ->and($errors)->toHaveKey('items.499.product_id');
     })->with('cart endpoints');
 });
 
