@@ -62,6 +62,7 @@ at the time of the order.
 
 **Why:** This is standard in e-commerce. An order is a historical record, so a later change to an offer must
 not rewrite past orders or a vendor's sub-order.
+Names are snapshotted too (D-29).
 
 **Trade-offs:** Some data is duplicated by design.
 
@@ -668,4 +669,32 @@ set similar per-transaction limits. An order that a processor could never charge
 
 **Trade-offs:** A genuine order above $999,999.99 has to be split, as it would at Stripe. The message names
 the subtotal, because the cap applies before discounts.
+
+## D-29: Product, category and vendor names are snapshotted on the order
+**Decision:** `order_items` stores `product_name`, `category_slug` and `category_name`, and `sub_orders`
+stores `vendor_name`, all written by `OrderPlacer` from the quote. The order resources read these columns,
+not the live relations. The ids (`product_id`, `vendor_id`) still reference the catalogue rows.
+
+**Context:** The requirements audit and the money audit both noted that every amount and discount label was
+stored, while the names were read live. A placed order could then contradict itself.
+
+**Worked example:** order 4 holds 12 × USB-C cable (Electronics) with an "Electronics −10%" discount. The
+product is later renamed "USB-C cable 2m" and moved to Stationery, and Vendor A becomes "Vendor A Ltd".
+| Order 4 shows | Live names (before) | Snapshots (chosen) |
+|---|---|---|
+| item | USB-C cable 2m · Stationery | USB-C cable · Electronics |
+| discount | Electronics −10% (stored) | Electronics −10% |
+| vendor | Vendor A Ltd | Vendor A |
+With live names, the item says Stationery next to an Electronics discount.
+
+**Precedent:** Shopify's order line items store `name`, `title` and `vendor` as they were at checkout;
+Magento's `sales_order_item` stores `name` and `sku`; WooCommerce stores `order_item_name`. An order, an
+invoice and a vendor's notification are documents and must read the same later.
+
+**Rejected:** *Live names*: a simpler schema, but an old order can contradict its own discount label, and a
+vendor rename rewrites every past sub-order.
+
+**Trade-offs:** Four more string columns, duplicated by design like the prices (D-04). The order endpoints
+now load fewer relations (no `vendor`, `product` or `category`), and `NotifyVendorJob` logs the snapshot
+vendor name.
 

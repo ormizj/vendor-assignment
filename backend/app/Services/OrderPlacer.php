@@ -32,6 +32,7 @@ final readonly class OrderPlacer
             foreach ($quote->subOrders as $quotedSubOrder) {
                 $subOrder = $order->subOrders()->create([
                     'vendor_id' => $quotedSubOrder->vendorId,
+                    'vendor_name' => $quotedSubOrder->vendorName,
                     'status' => SubOrderStatus::Pending,
                     'subtotal' => $quotedSubOrder->subtotal,
                     'discount_total' => $quotedSubOrder->discountTotal,
@@ -41,6 +42,9 @@ final readonly class OrderPlacer
                 foreach ($quotedSubOrder->lines as $quotedLine) {
                     $item = $subOrder->items()->create([
                         'product_id' => $quotedLine->line->productId,
+                        'product_name' => $quotedLine->line->productName,
+                        'category_slug' => $quotedLine->line->categorySlug,
+                        'category_name' => $quotedLine->line->categoryName,
                         'vendor_id' => $quotedLine->line->vendorId,
                         'quantity' => $quotedLine->line->quantity,
                         'unit_price' => $quotedLine->line->unitPrice,

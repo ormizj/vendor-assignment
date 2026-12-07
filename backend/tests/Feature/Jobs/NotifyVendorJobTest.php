@@ -70,6 +70,19 @@ describe('NotifyVendorJob', function () {
                 && notifyContextMatches($context, $expected));
     });
 
+    it('logs the vendor name stored on the sub-order, even after the vendor is renamed (D-29)', function () {
+        $subOrder = notifySubOrder();
+        Vendor::query()->whereKey($subOrder->vendor_id)->update(['name' => 'Vendor A Ltd']);
+        $log = Log::spy();
+
+        (new NotifyVendorJob($subOrder))->handle();
+
+        $log->shouldHaveReceived('info')
+            ->once()
+            ->withArgs(fn (string $message, mixed $context = null): bool => is_array($context)
+                && $context['vendor_name'] === 'Vendor A');
+    });
+
     it('marks the sub-order notified', function () {
         $subOrder = notifySubOrder();
 

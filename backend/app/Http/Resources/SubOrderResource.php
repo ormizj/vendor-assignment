@@ -23,8 +23,8 @@ class SubOrderResource extends JsonResource
         if ($this->resource instanceof SubOrder) {
             $subOrder = $this->resource;
             $shape = self::shape(
-                vendorId: $subOrder->vendor->id,
-                vendorName: $subOrder->vendor->name,
+                vendorId: $subOrder->vendor_id,
+                vendorName: $subOrder->vendor_name,
                 subtotal: $subOrder->subtotal,
                 discountTotal: $subOrder->discount_total,
                 total: $subOrder->total,

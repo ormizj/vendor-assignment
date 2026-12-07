@@ -31,6 +31,7 @@ return new class extends Migration
             // order_id is covered by the unique index below, which starts with it.
             $table->foreignId('order_id')->constrained();
             $table->foreignId('vendor_id')->index()->constrained();
+            $table->string('vendor_name'); // snapshot (D-29)
             $table->string('status'); // SubOrderStatus; the job's idempotency flag
             $table->unsignedBigInteger('subtotal');
             $table->unsignedBigInteger('discount_total');
@@ -39,11 +40,14 @@ return new class extends Migration
             $table->unique(['order_id', 'vendor_id']); // one sub-order per vendor per order
         });
 
-        // Price snapshots taken when the order is placed (ASSESSMENTS.md D-04).
+        // Price and name snapshots taken when the order is placed (ASSESSMENTS.md D-04, D-29).
         Schema::create('order_items', function (Blueprint $table) {
             $table->id();
             $table->foreignId('sub_order_id')->index()->constrained();
             $table->foreignId('product_id')->index()->constrained();
+            $table->string('product_name');
+            $table->string('category_slug');
+            $table->string('category_name');
             $table->foreignId('vendor_id')->index()->constrained();
             $table->unsignedInteger('quantity');
             $table->unsignedBigInteger('unit_price');

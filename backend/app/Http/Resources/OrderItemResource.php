@@ -26,10 +26,10 @@ class OrderItemResource extends JsonResource
             $item = $this->resource;
 
             return self::shape(
-                productId: $item->product->id,
-                productName: $item->product->name,
-                categorySlug: $item->product->category->slug,
-                categoryName: $item->product->category->name,
+                productId: $item->product_id,
+                productName: $item->product_name,
+                categorySlug: $item->category_slug,
+                categoryName: $item->category_name,
                 quantity: $item->quantity,
                 unitPrice: $item->unit_price,
                 lineSubtotal: $item->line_subtotal,

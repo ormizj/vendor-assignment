@@ -118,8 +118,8 @@ erDiagram
 | `vendor_offers` | `id`, `product_id`, `vendor_id`, `price` | FKs; `unique(product_id, vendor_id)`; `index(product_id, price)` for the lowest-price lookup |
 | `customers` | `id`, `name` | |
 | `orders` | `id`, `customer_id`, `currency`, `subtotal`, `discount_total`, `total`, timestamps | FK |
-| `sub_orders` | `id`, `order_id`, `vendor_id`, `status`, `subtotal`, `discount_total`, `total`, timestamps | FKs; `unique(order_id, vendor_id)`: one sub-order per vendor per order |
-| `order_items` | `id`, `sub_order_id`, `product_id`, `vendor_id`, `quantity`, `unit_price`, `line_subtotal`, `discount_total`, `line_total` | FKs. These are **price snapshots** (D-04) |
+| `sub_orders` | `id`, `order_id`, `vendor_id`, `vendor_name`, `status`, `subtotal`, `discount_total`, `total`, timestamps | FKs; `unique(order_id, vendor_id)`: one sub-order per vendor per order |
+| `order_items` | `id`, `sub_order_id`, `product_id`, `product_name`, `category_slug`, `category_name`, `vendor_id`, `quantity`, `unit_price`, `line_subtotal`, `discount_total`, `line_total` | FKs. These are **price and name snapshots** (D-04, D-29); `sub_orders.vendor_name` is one too |
 | `order_item_discounts` | `id`, `order_item_id`, `rule_key`, `label`, `scope`, `amount` | FK |
 
 - **Every foreign key column is indexed.** `foreignId()->constrained()` adds the constraint but no index on
@@ -274,12 +274,13 @@ Inside a single `DB::transaction()`:
 
 `PlaceOrder` then reads the committed order back through the `Order::withDetails()` scope, so the response
 shows the stored snapshots. The scope eager-loads everything `OrderResource` touches: `customer`,
-`subOrders.vendor`, `subOrders.items.product.category` and `subOrders.items.discounts`, with sub-orders by
-vendor id and items and discounts by id (the quote's order). `GET /api/orders/{id}` uses the same scope.
-`Model::shouldBeStrict()` turns any missed relation into an exception, not an N+1 query.
+`subOrders.items` and `subOrders.items.discounts`, with sub-orders by vendor id and items and discounts by id
+(the quote's order). `GET /api/orders/{id}` uses the same scope. `Model::shouldBeStrict()` turns any missed
+relation into an exception, not an N+1 query.
 
-Every amount and discount label on an order is a snapshot. Product, category and vendor **names** are read
-live through the relations; 20-laravel.md requires snapshots for the money fields and `vendor_id`.
+Everything an order shows is a snapshot taken at placement: every amount, every discount label, and the
+product, category and vendor names (D-29). The ids still point at the live catalogue rows, so renaming a
+product or moving it to another category never rewrites a past order.
 
 **Prices are recalculated at placement (D-17).** The order runs the pipeline against live offers. It never
 trusts numbers from the client or from an earlier quote.
@@ -289,7 +290,7 @@ trusts numbers from the client or from an earlier quote.
 - `public int $tries = 3; public array $backoff = [10, 60];`
 - `handle()`:
   1. Reload the sub-order. If its status is already `Notified`, return. This makes the job idempotent.
-  2. Load `vendor` and the item count (`withCount('items')`).
+  2. Load the item count (`withCount('items')`). The vendor name is the sub-order's snapshot.
   3. Call `Log::info('Vendor notified of sub-order', [order_id, sub_order_id, vendor_id, vendor_name,
      item_count, total])`. This goes to the default `stack` channel, so it lands in
      `storage/logs/laravel.log`.
@@ -526,7 +527,7 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 2 orders and true at 3 |
 | `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order |
 | `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API (§6.3) |
-| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); a leftover cent split across vendor sub-orders; price snapshots; loyalty from prior orders only |
+| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); a leftover cent split across vendor sub-orders; price and name snapshots; loyalty from prior orders only |
 | `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset; every copy of a repeated id is flagged; the subtotal cap at $999,999.99 and one cent over |
 | `tests/Feature/Orders/QuoteCartTest.php` | the quote matches the placed order exactly and writes no rows |
 | `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way writes nothing and notifies nobody, which fails without `afterCommit()` or without the transaction |

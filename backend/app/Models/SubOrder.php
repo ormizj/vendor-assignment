@@ -17,7 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  *
  * @property SubOrderStatus $status cast from the string column; the notify job's idempotency flag
  */
-#[Fillable(['order_id', 'vendor_id', 'status', 'subtotal', 'discount_total', 'total'])]
+#[Fillable(['order_id', 'vendor_id', 'vendor_name', 'status', 'subtotal', 'discount_total', 'total'])]
 class SubOrder extends Model
 {
     /** @use HasFactory<SubOrderFactory> */

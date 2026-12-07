@@ -372,6 +372,24 @@ describe('POST /api/orders', function () {
             ->and(array_column($response->json('data.sub_orders'), 'status'))->toBe(['pending', 'pending']);
     });
 
+    it('keeps the order\'s product, category and vendor names when the catalogue changes (D-29)', function () {
+        $catalogue = placeReferenceCatalogue();
+        $placed = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated()->json('data');
+        $usbC = $placed['sub_orders'][0]['items'][0];
+
+        $catalogue['usbC']->update(['name' => 'USB-C cable 2m']);
+        Category::query()->whereKey($catalogue['usbC']->category_id)->update(['slug' => 'cables', 'name' => 'Cables']);
+        Vendor::query()->whereKey($placed['sub_orders'][0]['vendor']['id'])->update(['name' => 'Vendor A Ltd']);
+
+        $shown = getJson("/api/orders/{$placed['id']}")->assertOk()->json('data');
+
+        expect($shown)->toBe($placed)
+            ->and($shown['sub_orders'][0]['vendor']['name'])->toBe('Vendor A')
+            ->and($shown['sub_orders'][0]['items'][0]['product'])->toBe($usbC['product'])
+            ->and($usbC['product']['category'])->toBe(['slug' => 'electronics', 'name' => 'Electronics'])
+            ->and($shown['sub_orders'][0]['items'][0]['discounts'][0]['label'])->toBe('Electronics −10%');
+    });
+
     it('keeps the order\'s prices when an offer changes after it was placed', function () {
         $catalogue = placeReferenceCatalogue();
         $placed = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated()->json('data');

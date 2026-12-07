@@ -34,7 +34,8 @@ paths:
   covered by a test.
 - Eager-load everything a Resource touches (`with`, `withCount`). There must be no N+1 queries.
 - Order items **snapshot** `vendor_id`, `unit_price`, `line_subtotal`, `discount_total` and `line_total` at
-  the time of the order. A later change to an offer must never change a past order.
+  the time of the order, plus `product_name`, `category_slug` and `category_name`; sub-orders snapshot
+  `vendor_name` (D-29). A later change to an offer or to the catalogue must never change a past order.
 - Create the Order, SubOrders and OrderItems inside **`DB::transaction()`**. Dispatch jobs **after commit**
   (see `40-jobs-queue.md`).
 

@@ -31,7 +31,6 @@ final class NotifyVendorJob implements ShouldQueue
     public function handle(): void
     {
         $subOrder = SubOrder::query()
-            ->with('vendor')
             ->withCount('items')
             ->findOrFail($this->subOrder->id);
 
@@ -43,7 +42,7 @@ final class NotifyVendorJob implements ShouldQueue
             'order_id' => $subOrder->order_id,
             'sub_order_id' => $subOrder->id,
             'vendor_id' => $subOrder->vendor_id,
-            'vendor_name' => $subOrder->vendor->name,
+            'vendor_name' => $subOrder->vendor_name,
             'item_count' => $subOrder->items_count,
             'total' => $subOrder->total, // cents
         ]);

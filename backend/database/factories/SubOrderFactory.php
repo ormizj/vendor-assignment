@@ -23,6 +23,10 @@ class SubOrderFactory extends Factory
         return [
             'order_id' => Order::factory()->withoutSubOrders(),
             'vendor_id' => Vendor::factory(),
+            // A name snapshot of the vendor (D-29).
+            'vendor_name' => fn (array $attributes): string => (string) Vendor::query()
+                ->whereKey($attributes['vendor_id'])
+                ->value('name'),
             'status' => SubOrderStatus::Pending,
             'subtotal' => $subtotal,
             'discount_total' => 0,

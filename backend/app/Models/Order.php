@@ -44,9 +44,7 @@ class Order extends Model
         $query->with([
             'customer',
             'subOrders' => fn ($subOrders) => $subOrders->orderBy('vendor_id'),
-            'subOrders.vendor',
             'subOrders.items' => fn ($items) => $items->orderBy('id'),
-            'subOrders.items.product.category',
             'subOrders.items.discounts' => fn ($discounts) => $discounts->orderBy('id'),
         ]);
     }

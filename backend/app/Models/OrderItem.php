@@ -13,11 +13,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * A price snapshot taken when the order was placed (ASSESSMENTS.md D-04): later offer changes never
- * alter it. Money columns are integer cents.
+ * A price and name snapshot taken when the order was placed (ASSESSMENTS.md D-04, D-29): later offer,
+ * product or category changes never alter it. Money columns are integer cents.
  */
 #[Fillable([
-    'sub_order_id', 'product_id', 'vendor_id', 'quantity',
+    'sub_order_id', 'product_id', 'product_name', 'category_slug', 'category_name', 'vendor_id', 'quantity',
     'unit_price', 'line_subtotal', 'discount_total', 'line_total',
 ])]
 #[WithoutTimestamps]
