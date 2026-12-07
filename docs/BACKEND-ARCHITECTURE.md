@@ -219,15 +219,20 @@ Its constructor takes `iterable<DiscountRuleInterface> $rules`, which is the laz
 
 **Stage 1, line rules (they compete):**
 1. For each line, build `DiscountContext(customer, base: line.subtotal, line: line)`.
-2. Call `apply()` on every rule whose `scope()` is `Line`. Keep the **largest amount**. On equal amounts,
-   the rule listed **earlier in `config('discounts.rules')`** wins (D-19).
-3. Clamp the amount to the line subtotal, so a line never goes below 0.
+2. Call `apply()` on every rule whose `scope()` is `Line`, and **cap** each amount at the line subtotal, so
+   a line never goes below 0.
+3. Keep the **largest capped amount**. On equal amounts, the rule listed **earlier in
+   `config('discounts.rules')`** wins (D-19). Capping first means rules compete on what the customer
+   actually saves (D-25).
+4. A result of 0¢ (a rule that applies but rounds to nothing, D-24) is not a discount: it isn't recorded
+   and can't win a tie (D-25).
 
 **Stage 2, order rules (they also compete):**
 1. Calculate `postStage1Subtotal = Σ (line.subtotal − stage-1 discount)`.
 2. For each rule whose `scope()` is `Order`, build `DiscountContext(customer, base: postStage1Subtotal,
-   line: null)`. Keep the **largest amount**, with the same config-order tie-break. Order discounts don't
-   stack with each other, just as line discounts don't (D-22). Clamp the amount to `postStage1Subtotal`.
+   line: null)`. Cap each amount at `postStage1Subtotal`, then keep the **largest**, with the same
+   config-order tie-break and the same 0¢ rule. Order discounts don't stack with each other, just as line
+   discounts don't (D-22).
 3. **Allocate** the winning amount to the lines with `Money::allocate(amount, weights)`, where each weight
    is the line's value after stage 1. Each line gets its share as an `AppliedDiscount` with
    `scope = Order`. A share of 0 cents isn't recorded.

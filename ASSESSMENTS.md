@@ -538,3 +538,38 @@ per-unit change produced visible 1¢ differences for merchants.
   many B2B lines, but exact halves are rare at retail scale and half up is what shoppers and PHP expect.
   Switching would change only `Money::percentOf`.
 - *Per-unit rounding:* more rounding steps per line, and line totals that drift by a cent.
+
+## D-25: Discounts are capped before they compete, and a 0¢ discount is not recorded
+**Decision:** In both stages of `DiscountEngine`, each rule's amount is first capped at its base (the line
+subtotal in stage 1, the post-stage-1 order subtotal in stage 2). The capped amounts then compete: the
+largest wins, and an equal amount goes to the rule listed earlier in config (D-19, D-22). A result of 0¢
+(a rule that applies but rounds to nothing, D-24) is not a discount: it is not recorded and can't win a tie.
+
+**Context:** Two edge cases the blueprint did not cover, decided with the user:
+1. Two line rules both larger than the line: which one's label is shown?
+2. A line discount that rounds to 0¢: is a "−5%: $0.00" row shown?
+
+**Worked examples:**
+| Case | Capped, then compared (chosen) | Compared, then capped |
+|---|---|---|
+| 1000¢ line; rule A (first in config) 1200¢, rule B 1500¢ | both 1000¢, a tie: **A** wins, 1000¢ | B wins (1500 > 1200), recorded as 1000¢ |
+
+| Case | Not recorded (chosen) | Recorded |
+|---|---|---|
+| 9¢ Electronics line at 5% (0.45¢ → 0¢) | no discount row; the line totals 9¢ | "Electronics −5%: $0.00"; the line totals 9¢ |
+
+The customer pays the same in every column; only the label shown, and whether a 0-amount row is stored,
+changes.
+
+**Real-world precedent:** Magento produces a 0 discount without special handling, and WooCommerce keeps
+the 0 internally but shows the coupon only at cart level, so neither shows a "$0.00" item row. The engine
+already left out 0¢ shares of an order discount (§5.3). No platform we read has line rules competing on
+the same line, so case 1 follows our own priority rule: compare what the customer actually saves, and let
+config order decide equal savings.
+
+**Rejected:** *Compared, then capped:* it shows the label of a rule whose extra value the customer never
+receives, and it overrides config priority on equal savings. *Recording 0¢ rows:* it adds noise to the
+order and the UI with no effect on any total.
+
+**Trade-offs:** Today's rules are percentages of at most 100%, so the cap never changes the winner. The
+rule matters for a future fixed-amount rule, and a test fixes the behaviour now.

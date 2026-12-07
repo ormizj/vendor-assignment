@@ -50,7 +50,10 @@ The policy is enforced **only in `DiscountEngine`**. Rules never know about each
    - Use the **largest-remainder method**: floor each share, then give the leftover cents one at a time to
      the lines with the largest remainders. Break ties by line order.
    - The allocated amounts must add up **exactly** to the order discount.
-3. A line total never goes below 0.
+3. A line total never goes below 0. In both stages each amount is **capped at its base before the rules
+   compete**, so they compete on what the customer actually saves (D-25).
+4. A discount that rounds to **0¢** (`Money::percentOf` rounds to the nearest cent, half up, with no
+   minimum, D-24) is not recorded and can't win a tie (D-25).
 
 This follows the Shopify model (discount classes, with `discount_allocations` on each line) and Magento's
 rule priority. The full reasoning is in ASSESSMENTS.md D-06.
