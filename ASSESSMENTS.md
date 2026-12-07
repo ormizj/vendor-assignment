@@ -445,9 +445,9 @@ UI.
 ## D-21: Line quantity is capped at 9999
 **Decision:** `items.*.quantity` is validated as `integer|min:1|max:9999`.
 
-**Context:** Without a cap, an absurd quantity overflows 64-bit integer cents. For example, 10¹² units ×
-1000 cents × 1000 bp exceeds `PHP_INT_MAX`. PHP then turns the number into a float, and `intdiv()` throws
-a `TypeError` under strict types, which is a 500 instead of a 422.
+**Context:** Without a cap, an absurd quantity overflows 64-bit integer cents. For example, 10¹⁶ units ×
+1000 cents is 10¹⁹, above `PHP_INT_MAX` (about 9.2 × 10¹⁸). PHP then turns the number into a float, and the
+strict `int` types throw a `TypeError`, which is a 500 instead of a 422.
 
 **Worked example:** `{"product_id": 3, "quantity": 10000}` returns 422 with
 `"items.0.quantity": ["The items.0.quantity field must not be greater than 9999."]`.
