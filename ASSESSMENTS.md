@@ -1778,14 +1778,43 @@ validation rule needs no frontend change.
 way out doesn't hide the outcome of an order that may already be placed. The submit is a `<form>`, so
 pressing Enter also places the order.
 
+**A failed submit's message belongs to the cart it was sent for.** It is shown only while the cart still
+holds the key it was sent with (`checkout_key`, D-38). Changing the lines or the customer clears the key,
+and the message goes with it.
+- **Worked example:** Dana's submit times out, and the review says "We couldn't confirm your order.
+  Retrying is safe: it won't be placed twice." Then Noah New is chosen in the header. The message goes:
+  its retry would now place Noah's order under a new key, so it would no longer be the safe retry it
+  promises. A 422 and its line messages go the same way, because they were about the cart that changed.
+- **Why the key and not the cart's contents:** choosing Noah and then Dana again rebuilds the same cart,
+  but with a new key. A retry would then be a new order, so the old message must not come back.
+
+**The customer picker is locked while an order is being placed.** The submit's state lives in
+`PlaceOrderProvider`, above the routes, so the header can see it.
+- **Why:** a new customer chosen mid-request would clear the key the request was sent with. If that
+  request then failed, its message would be dropped (above), although the first order may have committed,
+  and the customer would never learn of it. Locking the picker for the few hundred milliseconds of a submit
+  closes that gap. It is the same reason the review hides "Back to the cart" while pending.
+- **Leaving mid-request** (the header's shop link, or Back) is still possible and safe. The key is saved
+  with the cart (D-45). Because the state is above the routes, returning to the review shows "Placing
+  order…" or the failure.
+
+**A key that can't be made is reported like any other failure,** instead of leaving a button that does
+nothing. `crypto.randomUUID()` exists only in a secure context: HTTPS, or `localhost`, where the dev server
+listens.
+- **What is shown:** opened over plain HTTP from another machine, the review shows the generic failure
+  ("We couldn't confirm your order. …" with "Something went wrong. Please try again."), and every attempt
+  fails the same way. So the app can't place orders there.
+- **Its message stays until the next attempt, even after a change to the cart.** No key was ever made, so
+  nothing marks the message as stale.
+- **Rejected:** a fallback that builds a v4 UUID from `crypto.getRandomValues`. That is a second key
+  generator for a setup the README doesn't use.
+
 **Trade-offs:**
 - **The customer can still leave mid-request,** through the header's shop link or the browser's Back
   button. That is safe for the cart: `checkout_key` is saved before the request (D-45), so submitting the
   same cart later replays the order instead of placing a second one.
-- **The header's customer picker stays enabled during a submit.** Choosing another customer mid-request
-  clears the key, so a retry after an ambiguous failure counts as a new order, and could duplicate the
-  first if that one committed. That takes a deliberate change during a request of a few hundred
-  milliseconds.
+- **The customer can't be changed during a submit** (above). That is a short wait on a request of a few
+  hundred milliseconds.
 - Laravel's default wording for a line's field reads "The items.1.quantity field …" for the
 rare errors the inputs can't prevent. The quantity limits are written twice: in the FormRequest and in the
 cart (`MIN_QUANTITY`, `MAX_QUANTITY`, `MAX_LINES`).

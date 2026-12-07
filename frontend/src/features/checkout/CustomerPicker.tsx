@@ -1,6 +1,7 @@
 import { ErrorMessage } from '../../components/ErrorMessage'
 import { useCart } from '../cart/useCart'
 import { useChosenCustomer, useCustomers } from './useCustomers'
+import { usePlaceOrder } from './usePlaceOrder'
 
 /**
  * Stands in for signing in (ASSESSMENTS.md D-07). It starts empty, so nobody gets a loyalty discount they
@@ -11,6 +12,7 @@ export function CustomerPicker() {
   const { dispatch } = useCart()
   const { data: customers, error, isLoading, reload } = useCustomers()
   const chosen = useChosenCustomer()
+  const { isPending: isPlacingOrder } = usePlaceOrder()
 
   if (error !== undefined) {
     return <ErrorMessage error={error} title="Couldn't load the customers." onRetry={reload} />
@@ -22,7 +24,9 @@ export function CustomerPicker() {
       <select
         id="customer"
         value={chosen === null ? '' : String(chosen.id)}
-        disabled={customers === undefined && isLoading}
+        // Locked while an order is pending: a new customer would clear the key the request was sent
+        // with, and a failure would lose its message and its safe retry (D-47).
+        disabled={(customers === undefined && isLoading) || isPlacingOrder}
         onChange={(event) =>
           dispatch({
             type: 'setCustomer',

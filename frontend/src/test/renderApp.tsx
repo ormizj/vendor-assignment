@@ -7,6 +7,7 @@ import { CartProvider } from '../features/cart/CartProvider'
 import { CART_STORAGE_KEY } from '../features/cart/cartStorage'
 import type { CartState } from '../features/cart/cartReducer'
 import { CustomersProvider } from '../features/checkout/CustomersProvider'
+import { PlaceOrderProvider } from '../features/checkout/PlaceOrderProvider'
 
 /** Puts a cart in localStorage, where CartProvider reads it on mount. */
 export function storeCart(cart: CartState): void {
@@ -37,7 +38,9 @@ export function renderWithProviders(ui: ReactElement, path = '/') {
     ...render(
       <MemoryRouter initialEntries={[path]}>
         <CartProvider>
-          <CustomersProvider>{ui}</CustomersProvider>
+          <CustomersProvider>
+            <PlaceOrderProvider>{ui}</PlaceOrderProvider>
+          </CustomersProvider>
         </CartProvider>
       </MemoryRouter>,
     ),

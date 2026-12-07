@@ -239,6 +239,86 @@ describe('placing the order', () => {
     expect(second![1]).not.toBe(first![1])
   })
 
+  it.each([
+    ['no response arrives', new ApiError(0, NETWORK_ERROR_MESSAGE), /Retrying is safe/],
+    [
+      'the cart is refused',
+      new ApiError(422, 'The product has no available offer.', {
+        'items.1.product_id': ['The product has no available offer.'],
+      }),
+      /The product has no available offer\./,
+    ],
+  ])(
+    "drops the failed submit's message once the customer changes, when %s",
+    async (_, failure, message) => {
+      vi.spyOn(api, 'placeOrder').mockRejectedValue(failure)
+      storeReferenceCart()
+      const { user, button } = await openReview()
+      await user.click(button)
+      expect(await screen.findAllByText(message)).not.toHaveLength(0)
+
+      // The new customer makes a new order with a new key (D-38): "Retrying is safe" would no
+      // longer be true, and a 422 about the old cart no longer applies (D-47).
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Customer' }), 'Noah New')
+
+      expect(screen.queryAllByText(message)).toHaveLength(0)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Place order' })).toBeInTheDocument()
+    },
+  )
+
+  it("doesn't bring the message back when the first customer is chosen again", async () => {
+    vi.spyOn(api, 'placeOrder').mockRejectedValue(new ApiError(0, NETWORK_ERROR_MESSAGE))
+    storeReferenceCart()
+    const { user, button } = await openReview()
+    await user.click(button)
+    await screen.findByText(/Retrying is safe/)
+    const picker = screen.getByRole('combobox', { name: 'Customer' })
+
+    // The same cart again, but under a new key: a retry would be a new order (D-47).
+    await user.selectOptions(picker, 'Noah New')
+    await user.selectOptions(picker, 'Dana Loyal (loyal customer)')
+
+    expect(screen.queryByText(/Retrying is safe/)).not.toBeInTheDocument()
+    expect(storedCart()).toMatchObject({ customer_id: 1, checkout_key: null })
+  })
+
+  it("locks the customer while the order is being placed, so a failure can't lose its cart", async () => {
+    const pending = deferred<Order>()
+    vi.spyOn(api, 'placeOrder').mockReturnValue(pending.promise)
+    storeReferenceCart()
+    const { user, button } = await openReview()
+
+    await user.click(button)
+
+    expect(screen.getByRole('combobox', { name: 'Customer' })).toBeDisabled()
+    await act(async () => pending.resolve(referenceOrder))
+    await screen.findByRole('heading', { level: 1, name: 'Order #4' })
+    expect(screen.getByRole('combobox', { name: 'Customer' })).toBeEnabled()
+  })
+
+  it("reports a key it couldn't make, and lets the customer try again", async () => {
+    // crypto.randomUUID() exists only in a secure context (HTTPS or localhost).
+    vi.spyOn(crypto, 'randomUUID').mockImplementationOnce(() => {
+      throw new TypeError('crypto.randomUUID is not a function')
+    })
+    const placeOrder = vi.spyOn(api, 'placeOrder').mockResolvedValue(referenceOrder)
+    storeReferenceCart()
+    const { user, button } = await openReview()
+
+    await user.click(button)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong. Please try again.',
+    )
+    expect(placeOrder).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Place order' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Order #4' })).toBeInTheDocument()
+    expect(placeOrder).toHaveBeenCalledWith(referenceCart, expect.stringMatching(UUID_V4))
+  })
+
   it("shows the API's messages for a 422, offers no retry, and keeps the cart", async () => {
     vi.spyOn(api, 'placeOrder').mockRejectedValue(
       new ApiError(422, 'The product has no available offer. (and 1 more error)', {
