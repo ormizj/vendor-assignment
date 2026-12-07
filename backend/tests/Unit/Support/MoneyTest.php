@@ -89,4 +89,14 @@ describe('allocate', function () {
         'tiny weight beside a large one' => [1000, [1, 999]],
         'odd split' => [5, [1, 2, 3]],
     ]);
+
+    it('stays exact at the largest order subtotal (D-28)', function () {
+        $max = 99_999_999;
+        $discount = Money::percentOf($max, 10_000);
+
+        expect($discount)->toBe($max)
+            ->and(Money::allocate($discount, [$max - 1, 1]))->toBe([$max - 1, 1])
+            ->and(Money::allocate(Money::percentOf($max, 500), [33_333_333, 33_333_333, 33_333_333]))
+            ->toBe([1_666_667, 1_666_667, 1_666_666]);
+    });
 });

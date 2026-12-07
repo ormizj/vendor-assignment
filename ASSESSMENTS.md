@@ -449,14 +449,16 @@ UI.
 a `TypeError` under strict types, which is a 500 instead of a 422.
 
 **Worked example:** `{"product_id": 3, "quantity": 10000}` returns 422 with
-`"items.0.quantity": ["The items.0.quantity field must not be greater than 9999."]`. The worst valid line is
-9999 units × a $1M unit price (10⁸ cents) × 10000 bp, about 10¹⁶, which is still far below
-`PHP_INT_MAX` (about 9.2 × 10¹⁸).
+`"items.0.quantity": ["The items.0.quantity field must not be greater than 9999."]`.
+
+**Correction (D-28):** this entry first claimed the cap alone keeps all money maths inside 64-bit integers.
+It doesn't: `Money::allocate` multiplies the order discount by a line's value, which grows with the square
+of the cart value. 9999 units at $20,000 for a loyal customer reached about 1.8 × 10¹⁹ and returned a 500.
+The real bound is the order subtotal cap in D-28. The quantity cap stays, as an input-sanity limit.
 
 **Options considered:** 999 (consumer-shop style), 9999 (chosen), 100000 (B2B bulk), no cap.
 
-**Why:** Storefronts commonly cap a line at 999 or 9999. 9999 leaves room for bulk quantity tiers, and keeps
-every product of quantity, price and basis points exact in integers.
+**Why:** Storefronts commonly cap a line at 999 or 9999. 9999 leaves room for bulk quantity tiers.
 
 **Trade-offs:** A genuine order of 10000 units or more has to be split across orders. That is acceptable
 for this domain.
@@ -635,4 +637,35 @@ binding (it moved the lookup away from the eager-loading scope the controller us
 
 **Trade-offs:** The message is derived from the model's class name, so a model named for internals would
 leak its short name. Today only `Order` is looked up by id.
+
+## D-28: An order's subtotal is capped at $999,999.99
+**Decision:** `QuoteCart` rejects a cart whose subtotal, before discounts, is over 99,999,999¢ ($999,999.99)
+with 422 on `items`: "The order subtotal must not exceed $999,999.99." The check runs after pricing and
+before the discount engine, so the quote and the order endpoints both enforce it.
+
+**Context:** The requirements audit found that D-21's overflow guarantee was wrong. `Money::allocate`
+computes `amount × weight`, the order discount times a line's value. Prices are catalogue data with no upper
+bound, so the 9999 quantity cap does not bound that product.
+
+**Worked example:**
+| Cart (loyal customer) | Before | After |
+|---|---|---|
+| 9999 × $20,000: subtotal $199,980,000; after the 5% quantity discount, the loyalty split computes 949,905,000 × 18,998,100,000 ≈ 1.8 × 10¹⁹ > `PHP_INT_MAX` | 500 (`intdiv` gets a float) | 422 on `items` |
+| 1 × $1,000,000.00: one cent over the cap | 200 | 422 on `items` |
+| 9 × $111,111.11 = $999,999.99, exactly the cap | 200 | 200: loyalty 5,000,000¢, total 94,999,999¢ |
+| the reference cart, $335.00 | 200 | 200, unchanged |
+
+At the cap the largest product inside `Money` is below 10⁸ × 10⁸ = 10¹⁶, about 1/900 of `PHP_INT_MAX`.
+
+**Precedent:** Stripe's maximum charge is $999,999.99 for USD (an 8-digit amount in cents); Adyen and PayPal
+set similar per-transaction limits. An order that a processor could never charge has no reason to exist.
+
+**Rejected:**
+- *Arbitrary-precision arithmetic* (PHP 8.4's `BcMath\Number` in `Money::allocate`): it moves the bound
+  rather than removing it, because the subtotal itself and the `unsignedBigInteger` columns are still
+  64-bit, and it adds an extension requirement.
+- *Correcting the docs only*: it leaves a reachable 500.
+
+**Trade-offs:** A genuine order above $999,999.99 has to be split, as it would at Stripe. The message names
+the subtotal, because the cap applies before discounts.
 

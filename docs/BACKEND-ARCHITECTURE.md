@@ -86,6 +86,7 @@ exactly one action (D-20):
 CartRequest ──► CartInput
                    │
        QuoteCart ──┤  PriceResolver::resolve()   → list<PricedLine>
+                   │  subtotal ≤ $999,999.99?    → otherwise 422 on `items` (D-28)
                    │  DiscountEngine::apply()    → list<QuotedLine>
                    │  VendorGrouper::group()     → list<QuotedSubOrder>  → Quote
                    ▼
@@ -190,7 +191,7 @@ One FormRequest serves both cart endpoints, so the quote and the order accept ex
 | `customer_id` | `required`, `integer`, `exists:customers,id` |
 | `items` | `required`, `array`, `min:1` |
 | `items.*.product_id` | `bail`, `required`, `integer`, `distinct` (duplicates are rejected, D-14), `exists:products,id`, and the `HasAvailableOffer` rule with the message "The product has no available offer." (D-26) |
-| `items.*.quantity` | `required`, `integer`, `min:1`, `max:9999`. The cap keeps `quantity × price × basis points` well inside 64-bit integers, so an absurd cart is a 422, never an overflow and a 500 (D-21) |
+| `items.*.quantity` | `required`, `integer`, `min:1`, `max:9999` (D-21). The integer bound for the money maths is the order subtotal cap below, not this |
 
 `bail` stops at the first failing rule, so each bad `product_id` gets exactly one message. Examples:
 - an unknown id: `"items.0.product_id": ["The selected items.0.product_id is invalid."]`
@@ -216,6 +217,10 @@ with typed DTOs, never with the request array.
   ```
 - If an offer disappeared between validation and resolution, the resolver throws a
   `ValidationException` keyed `items.N.product_id`, so the client still gets a 422, never a 500.
+- **Subtotal cap (D-28).** Before any discount, `QuoteCart` sums the priced lines. Over `QuoteCart::MAX_SUBTOTAL`
+  (99,999,999¢, $999,999.99, Stripe's USD maximum charge) it throws a `ValidationException` on `items`:
+  "The order subtotal must not exceed $999,999.99." Prices are only known after pricing, so this can't be a
+  FormRequest rule. The cap keeps every product in `Money` (at most 10⁸ × 10⁸) far below `PHP_INT_MAX`.
 
 ### 5.3 `DiscountEngine::apply(list<PricedLine>, Customer): list<QuotedLine>`
 The engine is the **only** place the stacking policy lives (D-06). The rules never know about each other.
@@ -489,7 +494,7 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
 
 | Status | When | Source |
 |---|---|---|
-| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, empty `items`, unknown `customer_id` | `CartRequest`, using Laravel's standard `{message, errors}` shape |
+| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, empty `items`, unknown `customer_id`; a subtotal over $999,999.99 on `items` (D-28) | `CartRequest`, using Laravel's standard `{message, errors}` shape |
 | 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, `whereNumber('order')`; JSON rendering in `bootstrap/app.php` |
 | 500 | An unexpected failure. The transaction rolls back and no job is queued | `APP_DEBUG=false` outside local, so no stack trace leaks |
 
@@ -511,7 +516,7 @@ test needs, as set up in `tests/Pest.php`:
 
 | File | Proves |
 |---|---|
-| `tests/Unit/Support/MoneyTest.php` | rounding half up; `allocate` sums exactly, including a leftover case |
+| `tests/Unit/Support/MoneyTest.php` | rounding half up; `allocate` sums exactly, including a leftover case and the largest allowed subtotal |
 | `tests/Unit/Discounts/QuantityThresholdDiscountRuleTest.php` | 9 / 10 / 11 units (dataset); highest tier wins; amount and label |
 | `tests/Unit/Discounts/CategoryDiscountRuleTest.php` | a mapped category applies, an unmapped one doesn't; amount and label |
 | `tests/Unit/Discounts/DiscountEngineTest.php` | the engine built from hand-made rules: the best line rule wins; the config-order tie-break; the best order rule wins; allocation sums exactly, including a leftover case; no line below 0 |
@@ -522,7 +527,7 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order |
 | `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API (§6.3) |
 | `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); a leftover cent split across vendor sub-orders; price snapshots; loyalty from prior orders only |
-| `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset |
+| `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset; every copy of a repeated id is flagged; the subtotal cap at $999,999.99 and one cent over |
 | `tests/Feature/Orders/QuoteCartTest.php` | the quote matches the placed order exactly and writes no rows |
 | `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way writes nothing and notifies nobody, which fails without `afterCommit()` or without the transaction |
 | `tests/Feature/Orders/ShowOrderTest.php` | the order shape; a JSON 404 "Order not found." for an unknown id |

@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use App\Actions\QuoteCart;
+use App\Models\Category;
 use App\Models\Customer;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\VendorOffer;
 use Illuminate\Support\Facades\DB;
@@ -172,5 +175,53 @@ describe('Cart validation', function () {
             'items.0.product_id' => ['The items.0.product_id field has a duplicate value.'],
             'items.1.product_id' => ['The items.1.product_id field has a duplicate value.'],
         ]);
+    })->with('cart endpoints');
+});
+
+/**
+ * A loyal customer (the loyalty split is the largest multiplication) and one product at the given price.
+ *
+ * @return array{customer: int, product: int}
+ */
+function subtotalCapCatalogue(int $price): array
+{
+    $customer = Customer::factory()->create();
+    Order::factory()->count(3)->for($customer)->create();
+    $product = Product::factory()->for(Category::factory()->create(['slug' => 'misc']))->create();
+    VendorOffer::factory()->for($product)->create(['price' => $price]);
+
+    return ['customer' => $customer->id, 'product' => $product->id];
+}
+
+describe('Order subtotal cap (D-28)', function () {
+    it('rejects a cart over $999,999.99 with 422 on items, writing nothing', function (string $endpoint, int $price, int $quantity) {
+        Queue::fake();
+        $ids = subtotalCapCatalogue($price);
+        $before = validationRowCounts();
+
+        postJson($endpoint, ['customer_id' => $ids['customer'], 'items' => [
+            ['product_id' => $ids['product'], 'quantity' => $quantity],
+        ]])->assertUnprocessable()->assertJsonPath('errors', ['items' => [QuoteCart::MAX_SUBTOTAL_MESSAGE]]);
+
+        expect(validationRowCounts())->toBe($before);
+        Queue::assertNothingPushed();
+    })->with('cart endpoints')->with([
+        // Before the cap this overflowed PHP_INT_MAX inside Money::allocate, even after the 5% quantity
+        // discount: 949,905,000 × 18,998,100,000 ≈ 1.8 × 10^19. A 500, not a 422.
+        '9999 × $20,000' => [2_000_000, 9999],
+        'one cent over' => [100_000_000, 1],
+    ]);
+
+    it('prices a cart of exactly $999,999.99 to the cent', function (string $endpoint) {
+        Queue::fake();
+        $ids = subtotalCapCatalogue(11_111_111);
+
+        // 9 × 11,111,111 = 99,999,999; loyalty 5% = 4,999,999.95, so 5,000,000 (half up); total 94,999,999.
+        postJson($endpoint, ['customer_id' => $ids['customer'], 'items' => [
+            ['product_id' => $ids['product'], 'quantity' => 9],
+        ]])->assertSuccessful()
+            ->assertJsonPath('data.subtotal', QuoteCart::MAX_SUBTOTAL)
+            ->assertJsonPath('data.discount_total', 5_000_000)
+            ->assertJsonPath('data.total', 94_999_999);
     })->with('cart endpoints');
 });
