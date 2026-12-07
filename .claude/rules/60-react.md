@@ -27,6 +27,8 @@ src/
 ## Rules
 - **All HTTP goes through `api/client.ts`.** It returns typed data and throws a typed `ApiError` that carries
   the Laravel `message` and `errors`. Components and hooks never call `fetch`.
+- **Relative `/api` paths.** The client calls `/api/...` on its own origin. In development `vite.config.ts`
+  proxies `/api` to `http://localhost:8000` (D-30), so there is no API base-URL variable and no CORS setup.
 - **Never calculate money.** Prices, discounts and totals come from the API, through the quote endpoint for
   the review step and the order response afterwards. `formatMoney(cents, currency)` is the only money helper.
 - **Cart state:** use a reducer with context. Quantities are whole numbers of at least 1. Removing an item is

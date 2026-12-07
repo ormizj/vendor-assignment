@@ -23,7 +23,8 @@ single repository.
 **Why:** A separate SPA makes the API boundary explicit and testable, and it matches the wording of the
 assignment. TypeScript keeps the frontend types in step with the API Resources.
 
-**Trade-offs:** There are two dev servers to run, and CORS has to be configured. The README covers both.
+**Trade-offs:** There are two dev servers to run; the README covers both. The browser still sees one origin,
+because the Vite dev server proxies `/api` to Laravel, so no CORS setup is needed (D-30).
 
 ## D-02: Money as integer minor units
 **Decision:** All money is stored as integer cents: in the database, in PHP, in JSON and in TypeScript.
@@ -697,4 +698,33 @@ vendor rename rewrites every past sub-order.
 **Trade-offs:** Four more string columns, duplicated by design like the prices (D-04). The order endpoints
 now load fewer relations (no `vendor`, `product` or `category`), and `NotifyVendorJob` logs the snapshot
 vendor name.
+
+## D-30: The SPA reaches the API through the Vite dev proxy, not CORS
+**Decision:** `frontend/vite.config.ts` proxies `/api` to `http://localhost:8000`. `api/client.ts` calls
+relative paths such as `/api/cart/quote`, so there is no API base-URL variable. The backend keeps
+Laravel's default CORS settings and publishes no `config/cors.php`.
+
+**Context:** The SPA (`localhost:5173`) and the API (`localhost:8000`) are different origins (D-01). The
+requirements audit found D-01 saying "CORS has to be configured. The README covers both", while nothing was
+configured and the README never mentioned it. It worked only because of the framework's permissive default.
+
+**Worked example:**
+| | Vite proxy (chosen) | Laravel CORS | Strict `config/cors.php` |
+|---|---|---|---|
+| The browser calls | `localhost:5173/api/orders` (same origin) | `localhost:8000/api/orders` | `localhost:8000/api/orders` |
+| Preflight `OPTIONS` before each POST | none | one per JSON POST | one per JSON POST |
+| Setup for a reviewer | none | `VITE_API_URL` | `VITE_API_URL` and `FRONTEND_URL` |
+| Production | a reverse proxy, the same shape | an origin list to keep up to date | an origin list to keep up to date |
+
+**Precedent:** Vite's documented `server.proxy` (and Create React App's `proxy` before it) exists for this
+case: developing against an API on another port as if it were the same origin. In production, serving the
+SPA and `/api` from one origin through a reverse proxy is the common setup.
+
+**Rejected:** relying on the permissive default, which works but leaves every site free to call the API
+cross-origin; and a strict `cors.php`, which is one more file and env variable for no gain while the
+browser never crosses origins.
+
+**Trade-offs:** The frontend only works through the Vite dev server or a proxy in front of it. Opening the
+built `dist/` from the file system would not reach the API. `curl` and other tools call `:8000` directly, as
+in the README.
 
