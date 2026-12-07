@@ -130,6 +130,16 @@ can be added without significantly changing the order logic.
 writing one class and adding one config line. The engine and the order code don't change. Returning a
 result object, rather than a bare number, lets the UI explain why each discount applied.
 
+**The rates are demo values.** The brief names the kinds of rule but gives no numbers. `config/discounts.php`
+sets 5% for 10 or more units of one product, 10% for Electronics, and 5% for a loyal customer, who has 3 or
+more prior orders (D-07). They were picked so the seeded catalogue shows every rule and every competition:
+- 12 USB-C cables (Electronics) meet both line rules, and the category discount wins, 1200 against 600 (D-06).
+- 10 Notebooks (Stationery) meet only the quantity rule: 250 off 5000.
+- Dana Loyal, with 3 seeded orders, gets the loyalty discount, and Noah New, with none, doesn't (D-39).
+
+Changing a rate is a one-line config edit. The feature tests price the reference cart with today's values,
+so a changed rate shows up as a failing test, not as a silent change to the documented example.
+
 **Trade-offs:** Rule parameters live in config, not in an admin-editable database. That is acceptable for
 this scope.
 
@@ -1344,6 +1354,14 @@ that appears in any order can't be deleted.
 - **Alternative:** `nullOnDelete()` on `order_items.product_id` and `vendor_id`. The snapshots (D-29) would
   keep a past order readable. It would also make every reader handle a missing product id, for a delete no
   endpoint performs.
+
+**Each applied discount is a row** in `order_item_discounts` (`rule_key`, `label`, `scope`, `amount`), not a
+JSON column on `order_items`.
+- **Why:** the amount is an integer cents column with a foreign key to its item, and `scope` is cast to
+  `DiscountScope`, like every other money column and enum in the schema (D-02). The order's discount summary
+  is grouped from these rows (D-33), and the totals for each rule are a plain `SUM … GROUP BY rule_key`.
+- **Alternative:** a `discounts` JSON column on `order_items`. It saves one table and model, but the amounts
+  would have no column type, and the totals for each rule would need the database's JSON functions.
 
 **Discount labels are English text built by the server.** For example `Electronics −10%`, `10+ units −5%`
 and `Loyal customer −5%`. The "−" is the minus sign, U+2212, not a hyphen.
