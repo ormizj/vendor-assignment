@@ -47,13 +47,17 @@ Integer arithmetic is exact and easy to test. Floats cause errors like 0.1 + 0.2
 
 ## D-03: Lowest-price selection and tie-break
 **Decision:** For each product, the system picks the vendor offer with the lowest unit price. When two offers
-tie, the lowest vendor id wins. All cart products are resolved in one query.
+tie, the offer that reached that price first wins (price-time priority), and only identical times fall back
+to the lowest vendor id. All cart products are resolved in one query.
+
+**Changed by D-35:** the tie-break was originally the lowest vendor id alone. D-35 replaced it, because that
+rule let vendor 1 win every tie just by matching other vendors' prices.
 
 **Context:** This is requirement 1, "calculate the best price per product". The assignment doesn't say what
 happens when two vendors charge the same price.
 
-**Why:** A deterministic tie-break makes the result reproducible and testable. Vendor id is a neutral,
-stable key.
+**Why:** A deterministic tie-break makes the result reproducible and testable, and the quote and the placed
+order always pick the same vendor. The reasoning for the tie-break itself is in D-35.
 
 **Trade-offs:** The tie-break ignores factors like vendor rating, stock or shipping. Those are out of scope.
 
@@ -796,7 +800,7 @@ engine would fill when it builds the order context; the stacking policy would no
 
 ## D-32: The catalogue shows each product's winning offer, not every offer
 **Decision:** `GET /api/products` returns each product with `best_offer: {vendor {id, name}, unit_price}`,
-read from the same `VendorOffer::cheapestFirst` scope that `PriceResolver` uses (D-03). The catalogue
+read from the same `VendorOffer::cheapestFirst` scope that `PriceResolver` uses (D-03, D-35). The catalogue
 price is therefore the price an order is charged. The other vendors' offers are not listed. A product with
 no offers is listed with `best_offer: null`, and the SPA can't add it to the cart. The list is not
 paginated.
@@ -808,7 +812,7 @@ paginated.
 | Product | Offers | `best_offer` |
 |---|---|---|
 | Headphones | A 10500, B 10000 | Vendor B, 10000 |
-| Notebook | A 500, C 500 | Vendor A, 500 (a tie: the lowest vendor id) |
+| Notebook | A 500, C 500 | Vendor A, 500 (a tie: A set 500 first, D-35) |
 | Wall clock | none | `null` |
 
 **Real-world precedent:** Amazon's product page features one offer, the Featured Offer (formerly the Buy
@@ -917,3 +921,70 @@ bound next to the quantity cap (D-21) and the subtotal cap (D-28).
 2 s before its 422. Request-size limits and rate limiting at the web server or proxy are the usual defence
 against that cost, and they are outside this API. A genuine cart of more than 500 lines has to be split.
 
+## D-35: A price tie goes to the vendor that reached the price first
+**Decision:** When several offers share a product's lowest price, the offer whose price was set earliest
+wins. `vendor_offers.price_changed_at` records when each offer last changed its price, and the
+`VendorOffer::cheapestFirst` scope sorts by `price`, then `price_changed_at`, then `vendor_id`. Vendor id
+only decides when two times are identical. The catalogue and `PriceResolver` share the scope, so the price a
+customer sees, the quote and the placed order always name the same vendor. This replaces the
+lowest-vendor-id tie-break from D-03.
+
+**Context:** Under D-03, a price tie went to the lowest vendor id. A review raised the flaw: a vendor with a
+low id could match every competitor's price and win every tie. It would never have to undercut, and nobody
+else could ever win a tie against it. For example:
+
+| Product | Who set the low price first | Vendor 1 then matches | Lowest vendor id | Price-time priority |
+|---|---|---|---|---|
+| Pen | vendor 3 at $1.50 (Mar 1) | $1.50 (Mar 5) | vendor 1 | vendor 3 |
+| Notebook | vendor 2 at $4.00 (Feb 10) | $4.00 (Mar 5) | vendor 1 | vendor 2 |
+
+Under price-time priority, matching wins nothing. To take the pen, vendor 1 has to drop to $1.49, which is
+the competition a marketplace wants. It cuts both ways: whoever holds a price can be undercut by a cent, so
+no vendor holds a product forever. A new price restarts the clock. If vendor 3 raises the pen to $1.60 on
+Mar 8 and drops back to $1.50 on Mar 10, vendor 1 (at $1.50 since Mar 5) now wins.
+
+**Real-world precedent:**
+- **Exchange order books** (NASDAQ, the London Stock Exchange and most others) use price-time priority: the
+  best price trades first, and among equal prices the earliest order does. Amending an order's price sends
+  it to the back of the queue, just as a price change restarts `price_changed_at` here.
+- **Retail marketplaces** (the Amazon Buy Box, Walmart Marketplace) don't use time. They score sellers on
+  landed price plus seller quality, such as fulfilment, rating, stock and delivery speed. When sellers are
+  close, Amazon shares the Buy Box between them over time.
+
+**Options considered:**
+- **Price-time priority** (chosen): deterministic, it rewards the vendor that moved the price, and the only
+  way to take a tie is to undercut.
+- **Lowest vendor id** (the old D-03 rule): deterministic and simple, but it gives a permanent advantage to
+  the oldest vendors and rewards price-matching.
+- **Rotating tied vendors**, like the Buy Box: fair over time, but not deterministic. The review screen
+  could quote one vendor while the order goes to another, which breaks the rule that the quote and the
+  order agree (`10-architecture.md`).
+- **Splitting the quantity across tied vendors:** extra sub-orders, a rounding question for every odd
+  quantity, and no common precedent.
+- **A composite seller score:** the real-world answer, but there is no rating, stock or shipping data in the
+  assignment's scope.
+
+**How the time is kept:** `VendorOfferObserver` sets `price_changed_at` on save whenever the price changes
+and no time was given explicitly. A create counts as a change. Saving the same price, or changing any other
+attribute, keeps the offer's place. An explicit time (from the seeder or a test) is kept. The logic sits in
+an observer, not the model, because models hold only relations, casts, scopes and accessors
+(`20-laravel.md`).
+
+**Trade-offs:**
+- **Prices never change in the running app,** because nothing in the brief allows vendors to edit offers.
+  The seeder sets each offer's time explicitly and includes two ties:
+  - Notebook: Vendor A set 500 first, so A wins, and the reference cart is unchanged.
+  - Ballpoint pens: Vendor C set 400 before Vendor A matched it, so C wins despite A's lower id.
+
+  The tests cover restarting the clock.
+- **Only Eloquent saves restart the clock.** The observer runs on `saving`, so a mass write
+  (`VendorOffer::query()->update()`, `upsert`, `insert` or raw SQL) that changes a price keeps the offer's
+  old place in a tie. Nothing in the app writes prices that way. A future bulk price import would have to
+  set `price_changed_at` itself.
+- **Times are stored to the second,** so two offers set in the same second fall back to the lowest vendor
+  id. That keeps the result deterministic in the rare case.
+- **The column was added to the original catalogue migration** rather than a new one. The app has never been
+  deployed, setup is always `migrate:fresh --seed`, and SQLite can't add a column whose default is
+  `CURRENT_TIMESTAMP` to an existing table. In a deployed app it would be a new migration with a backfill.
+- **The time isn't part of the API.** `GET /api/products` still shows only the winning offer (D-32), so the
+  contract is unchanged.

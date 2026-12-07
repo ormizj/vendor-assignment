@@ -18,7 +18,7 @@ blueprint the code follows. When the code changes, update this document in the s
 | Assignment item | Where it lives | Proved by |
 |---|---|---|
 | Backend 1: accept a cart input | `CartRequest` → `CartInput` DTO; `POST /api/cart/quote`, `POST /api/orders` | `CartValidationTest` |
-| Backend 2 / Task 1: lowest price per product | `PriceResolver`, using the `VendorOffer::cheapestFirst` scope (a tie goes to the lowest vendor id, D-03) | `PriceResolverTest` (one offer query, lowest price, tie-break); `PlaceOrderTest` › lowest price, tie-break |
+| Backend 2 / Task 1: lowest price per product | `PriceResolver`, using the `VendorOffer::cheapestFirst` scope (a tie goes to the offer that reached that price first, D-35) | `PriceResolverTest` (one offer query, lowest price, tie-break); `VendorOfferPriceTimeTest` (the price clock); `PlaceOrderTest` › lowest price, tie-break |
 | Backend 3 / Task 4 (bonus): apply discount rules dynamically | `DiscountEngine` with the tagged `DiscountRuleInterface` rules (D-05, D-06) | `DiscountEngineTest`, the rule tests, the reference cart |
 | Bonus: quantity-based thresholds | `QuantityThresholdDiscountRule` | `QuantityThresholdDiscountRuleTest` (9 / 10 / 11 units) |
 | Bonus: product category | `CategoryDiscountRule` | `CategoryDiscountRuleTest` |
@@ -115,7 +115,7 @@ erDiagram
 | `vendors` | `id`, `name` | |
 | `categories` | `id`, `name`, `slug` | `unique(slug)`. The discount config is keyed by slug (D-19) |
 | `products` | `id`, `category_id`, `name` | FK |
-| `vendor_offers` | `id`, `product_id`, `vendor_id`, `price` | FKs; `unique(product_id, vendor_id)`; `index(product_id, price)` for the lowest-price lookup |
+| `vendor_offers` | `id`, `product_id`, `vendor_id`, `price`, `price_changed_at` (when the price was last set; `VendorOfferObserver` restarts it on a price change, D-35) | FKs; `unique(product_id, vendor_id)`; `index(product_id, price, price_changed_at)` for the lowest-price lookup in tie-break order |
 | `customers` | `id`, `name` | |
 | `orders` | `id`, `customer_id`, `currency`, `subtotal`, `discount_total`, `total`, timestamps | FK |
 | `sub_orders` | `id`, `order_id`, `vendor_id`, `vendor_name`, `status`, `subtotal`, `discount_total`, `total`, timestamps | FKs; `unique(order_id, vendor_id)`: one sub-order per vendor per order |
@@ -139,7 +139,8 @@ erDiagram
 
 Every model has a factory. The seeders build the demo catalogue:
 - three vendors and two or more categories
-- overlapping offers, including one exact tie
+- overlapping offers, including two exact ties decided by who set the price first (D-35): the Notebook goes
+  to Vendor A, which set it before Vendor C, and the ballpoint pens to Vendor C, which set it before Vendor A
 - the products from the reference cart (§7)
 - a loyal customer (three seeded orders) and a new customer
 
@@ -206,8 +207,10 @@ with typed DTOs, never with the request array.
 ### 5.2 `PriceResolver::resolve(CartInput): list<PricedLine>`
 - **One offer query** for every cart product, with no per-product queries: `VendorOffer::whereIn('product_id', …)`
   with `product.category` and `vendor` eager-loaded (three batched queries, one per relation), ordered by the **`cheapestFirst` scope**
-  (`orderBy('price')->orderBy('vendor_id')`). The first offer per product is the best one, so the
-  tie-break (D-03) is part of the SQL and covered by a test.
+  (`orderBy('price')->orderBy('price_changed_at')->orderBy('vendor_id')`). The first offer per product is
+  the best one, so the tie-break is part of the SQL and covered by a test: an equal price goes to the offer
+  that reached it first, and only identical times fall back to the lowest vendor id (price-time priority,
+  D-35).
 - `GET /api/products` uses the same scope, through the `Product::bestOffer` has-one (eager-loading keeps the
   first, cheapest row per product), so the price shown in the catalogue is the price the order uses. The
   catalogue shows only that winning offer, not every vendor's (D-32).
@@ -532,7 +535,8 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Unit/Discounts/QuantityThresholdDiscountRuleTest.php` | 9 / 10 / 11 units (dataset); highest tier wins; amount and label |
 | `tests/Unit/Discounts/CategoryDiscountRuleTest.php` | a mapped category applies, an unmapped one doesn't; amount and label |
 | `tests/Unit/Discounts/DiscountEngineTest.php` | the engine built from hand-made rules: the best line rule wins whichever is listed first (category over quantity, and quantity over category at a higher rate); the quantity rule applies where no category rule does; the config-order tie-break; the best order rule wins; allocation sums exactly, including a leftover case; no line below 0 |
-| `tests/Feature/Orders/PriceResolverTest.php` | the cheapest offer wins; an exact tie goes to the lowest vendor id; cart order kept; one offers query for any cart size; a product with no offer is a 422 keyed `items.N.product_id` |
+| `tests/Feature/Orders/PriceResolverTest.php` | the cheapest offer wins; an exact tie goes to the offer that reached that price first, and identical times to the lowest vendor id; cart order kept; one offers query for any cart size; a product with no offer is a 422 keyed `items.N.product_id` |
+| `tests/Feature/Models/VendorOfferPriceTimeTest.php` | `VendorOfferObserver`: creating an offer sets `price_changed_at`, an explicit time is kept, a price change restarts it, and saving the same price or another attribute keeps it; a vendor that matches a price later doesn't take the tie, and one that raises and drops back loses its place (D-35) |
 | `tests/Unit/Orders/VendorGrouperTest.php` | one group per vendor, sorted by vendor id, each with exactly its own lines; the totals add up |
 | `tests/Feature/Discounts/LoyaltyCustomerDiscountRuleTest.php` | applies for a loyal customer and not otherwise; amount and label (reads the `is_loyal` accessor, so it needs the app) |
 | `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 2 orders and true at 3 |

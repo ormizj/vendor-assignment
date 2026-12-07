@@ -35,8 +35,10 @@ php artisan queue:work
 - **Vendors:** Vendor A (id 1), Vendor B (id 2) and Vendor C (id 3).
 - **Products:** products with overlapping offers, including:
   - Headphones (id 1)
-  - Notebook (id 2), an exact price tie between A and C that goes to Vendor A, the lower vendor id
+  - Notebook (id 2), an exact price tie between A and C that goes to Vendor A, which set that price first
   - USB-C cable (id 3)
+  - Ballpoint pens (id 5), an exact price tie between A and C that goes to Vendor C, which set that price
+    first, despite A's lower id
   - Wall clock, which has no offers
 - **Customers:** Dana Loyal (id 1) has three prior orders, so she is loyal. Noah New (id 2) has none.
 
@@ -87,6 +89,7 @@ are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
 - D-25: capping and 0¢ discounts
 - D-31: what a quantity threshold counts
 - D-21, D-28 and D-34: the limits on a cart (9999 units per line, a $999,999.99 subtotal, 500 lines)
+- D-35: a price tie between vendors goes to the one that set that price first, not the lowest id
 
 ### Tests and quality checks
 ```sh

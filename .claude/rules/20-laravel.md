@@ -30,8 +30,9 @@ paths:
 
 ## Data and queries
 - **Lowest-price selection:** fetch the offers for all cart products in **one query** (`whereIn`). Pick the
-  minimum price per product, and break ties deterministically by **lowest vendor id**. The tie-break is
-  covered by a test.
+  minimum price per product. Break ties deterministically by **price-time priority**: the earliest
+  `price_changed_at`, then the lowest vendor id (D-35). `VendorOfferObserver` restarts
+  `price_changed_at` on a price change. The tie-break is covered by a test.
 - Eager-load everything a Resource touches (`with`, `withCount`). There must be no N+1 queries.
 - Order items **snapshot** `vendor_id`, `unit_price`, `line_subtotal`, `discount_total` and `line_total` at
   the time of the order, plus `product_name`, `category_slug` and `category_name`; sub-orders snapshot
@@ -44,7 +45,8 @@ paths:
 - Vendor offers have `unique(product_id, vendor_id)`.
 - Money columns are integer cents (`unsignedBigInteger`), never `float` or `double`.
 - Provide factories for every model. The seeders build a realistic demo: several vendors per product with
-  overlapping prices (including one tie), at least two categories, a loyal customer and a new customer.
+  overlapping prices (including two ties decided by who set the price first), at least two categories, a
+  loyal customer and a new customer.
 
 ## Configuration
 - Tunable numbers live in `config/discounts.php`: thresholds, basis points, the loyalty minimum and the

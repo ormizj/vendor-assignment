@@ -8,10 +8,11 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\Vendor;
 use App\Models\VendorOffer;
+use Carbon\CarbonInterface;
 
 use function Pest\Laravel\getJson;
 
-/** Vendors with fixed ids 1..3, so the tie-break by lowest vendor id is explicit. */
+/** Vendors with fixed ids 1..3, so the last-resort tie-break by lowest vendor id is explicit. */
 function catalogVendors(): void
 {
     foreach ([1 => 'Vendor A', 2 => 'Vendor B', 3 => 'Vendor C'] as $id => $name) {
@@ -19,27 +20,42 @@ function catalogVendors(): void
     }
 }
 
-/** @param  array<int, int>  $prices  vendor id => price in cents, inserted in this order */
-function catalogProduct(string $name, Category $category, array $prices): Product
+/**
+ * @param  array<int, int>  $prices  vendor id => price in cents, inserted in this order
+ * @param  array<int, CarbonInterface>  $changedAt  vendor id => when that vendor set its price (default: the factory's fixed time)
+ */
+function catalogProduct(string $name, Category $category, array $prices, array $changedAt = []): Product
 {
     $product = Product::factory()->for($category)->create(['name' => $name]);
 
     foreach ($prices as $vendorId => $price) {
-        VendorOffer::factory()->for($product)->create(['vendor_id' => $vendorId, 'price' => $price]);
+        $attributes = ['vendor_id' => $vendorId, 'price' => $price];
+
+        if (isset($changedAt[$vendorId])) {
+            $attributes['price_changed_at'] = $changedAt[$vendorId];
+        }
+
+        VendorOffer::factory()->for($product)->create($attributes);
     }
 
     return $product;
 }
 
 describe('GET /api/products', function () {
-    it('lists products in id order with their category and cheapest offer, a tie going to the lowest vendor id', function () {
+    it('lists products in id order with their category and cheapest offer, a tie going to the vendor that set the price first', function () {
         catalogVendors();
         $electronics = Category::factory()->create(['name' => 'Electronics', 'slug' => 'electronics']);
         $stationery = Category::factory()->create(['name' => 'Stationery', 'slug' => 'stationery']);
 
         $cable = catalogProduct('USB-C cable', $electronics, [3 => 1200, 1 => 1000, 2 => 1100]);
-        // Vendors 3 and 2 tie at 500; vendor 3's offer is inserted first, so only the tie-break picks vendor 2.
-        $notebook = catalogProduct('Notebook', $stationery, [3 => 500, 2 => 500, 1 => 700]);
+        // Vendors 2 and 3 tie at 500. Vendor 3 set 500 two days ago and vendor 2 matched it yesterday, so vendor 3
+        // keeps the tie: neither the lower id nor the earlier insertion (both vendor 2's) picks it, only the time.
+        $notebook = catalogProduct(
+            'Notebook',
+            $stationery,
+            [2 => 500, 3 => 500, 1 => 700],
+            [2 => now()->subDay(), 3 => now()->subDays(2)],
+        );
         $lamp = catalogProduct('Desk lamp', $stationery, []);
 
         getJson('/api/products')
@@ -55,7 +71,7 @@ describe('GET /api/products', function () {
                     'id' => $notebook->id,
                     'name' => 'Notebook',
                     'category' => ['slug' => 'stationery', 'name' => 'Stationery'],
-                    'best_offer' => ['vendor' => ['id' => 2, 'name' => 'Vendor B'], 'unit_price' => 500],
+                    'best_offer' => ['vendor' => ['id' => 3, 'name' => 'Vendor C'], 'unit_price' => 500],
                 ],
                 [
                     'id' => $lamp->id,

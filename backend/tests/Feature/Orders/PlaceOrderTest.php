@@ -14,13 +14,14 @@ use App\Models\Product;
 use App\Models\SubOrder;
 use App\Models\Vendor;
 use App\Models\VendorOffer;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Queue;
 
 use function Pest\Laravel\getJson;
 use function Pest\Laravel\postJson;
 
-/** Vendors with fixed ids 1 (A), 2 (B) and 3 (C), so the tie-break by lowest vendor id is explicit. */
+/** Vendors with fixed ids 1 (A), 2 (B) and 3 (C), so the last-resort tie-break by lowest vendor id is explicit. */
 function placeVendors(): void
 {
     foreach ([1 => 'Vendor A', 2 => 'Vendor B', 3 => 'Vendor C'] as $id => $name) {
@@ -28,13 +29,22 @@ function placeVendors(): void
     }
 }
 
-/** @param  array<int, int>  $prices  vendor id => price in cents, inserted in this order */
-function placeProduct(string $name, Category $category, array $prices): Product
+/**
+ * @param  array<int, int>  $prices  vendor id => price in cents, inserted in this order
+ * @param  array<int, CarbonInterface>  $changedAt  vendor id => when that vendor set its price (default: the factory's fixed time)
+ */
+function placeProduct(string $name, Category $category, array $prices, array $changedAt = []): Product
 {
     $product = Product::factory()->for($category)->create(['name' => $name]);
 
     foreach ($prices as $vendorId => $price) {
-        VendorOffer::factory()->for($product)->create(['vendor_id' => $vendorId, 'price' => $price]);
+        $attributes = ['vendor_id' => $vendorId, 'price' => $price];
+
+        if (isset($changedAt[$vendorId])) {
+            $attributes['price_changed_at'] = $changedAt[$vendorId];
+        }
+
+        VendorOffer::factory()->for($product)->create($attributes);
     }
 
     return $product;
@@ -161,12 +171,18 @@ describe('POST /api/orders', function () {
             ->and($response->json('data.total'))->toBe(2900);
     });
 
-    it('stores the lowest offer on each item, a price tie going to the lowest vendor id', function () {
+    it('stores the lowest offer on each item, a price tie going to the vendor that set the price first', function () {
         placeVendors();
         $category = Category::factory()->create(['slug' => 'stationery']);
         $cheapest = placeProduct('Stapler', $category, [1 => 1500, 2 => 1200, 3 => 1300]);
-        // Vendors 3 and 2 tie at 800; vendor 3's offer is inserted first, so only the tie-break picks vendor 2.
-        $tied = placeProduct('Ruler', $category, [1 => 900, 3 => 800, 2 => 800]);
+        // Vendors 2 and 3 tie at 800. Vendor 3 set 800 two days ago and vendor 2 matched it yesterday, so vendor 3
+        // keeps the tie: neither the lower id nor the earlier insertion (both vendor 2's) picks it, only the time.
+        $tied = placeProduct(
+            'Ruler',
+            $category,
+            [1 => 900, 2 => 800, 3 => 800],
+            [2 => now()->subDay(), 3 => now()->subDays(2)],
+        );
         $customer = Customer::factory()->create();
 
         $orderId = postJson('/api/orders', [
@@ -185,7 +201,7 @@ describe('POST /api/orders', function () {
         expect($items[$cheapest->id]->only(['vendor_id', 'unit_price', 'line_subtotal']))
             ->toBe(['vendor_id' => 2, 'unit_price' => 1200, 'line_subtotal' => 2400])
             ->and($items[$tied->id]->only(['vendor_id', 'unit_price', 'line_subtotal']))
-            ->toBe(['vendor_id' => 2, 'unit_price' => 800, 'line_subtotal' => 2400]);
+            ->toBe(['vendor_id' => 3, 'unit_price' => 800, 'line_subtotal' => 2400]);
     });
 
     it('stores each applied discount on its item', function () {

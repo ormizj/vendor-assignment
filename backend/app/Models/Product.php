@@ -35,7 +35,8 @@ class Product extends Model
 
     /**
      * The offer an order would use: the same cheapestFirst scope as PriceResolver, so the catalogue price
-     * is the order price. A has-one keeps the first row per product, which is the cheapest (D-03).
+     * is the order price. A has-one keeps the first row per product, which is the cheapest, a tie going to
+     * the offer that reached that price first (D-35).
      *
      * @return HasOne<VendorOffer, $this>
      */

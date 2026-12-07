@@ -30,7 +30,8 @@ The reasoning behind each decision is in `ASSESSMENTS.md`.
 
 - **Money:** integer cents everywhere, and percentages in basis points. The backend calculates every price
   and discount. The frontend only displays them, through `POST /api/cart/quote`.
-- **Lowest offer per product:** a tie goes to the lowest vendor id.
+- **Lowest offer per product:** a tie goes to the offer that reached that price first (price-time
+  priority), and identical times go to the lowest vendor id.
 - **Discounts:**
   - Line rules (quantity, category) compete, and the best one wins.
   - Order rules (loyalty) then apply to the discounted subtotal and are allocated pro-rata to the lines and

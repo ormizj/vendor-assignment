@@ -11,8 +11,9 @@ use App\Models\VendorOffer;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Prices each cart line at its cheapest offer. A price tie goes to the lowest vendor id, decided in SQL
- * by the cheapestFirst scope (ASSESSMENTS.md D-03), the same scope the product catalogue uses.
+ * Prices each cart line at its cheapest offer. A price tie goes to the offer that reached that price first,
+ * decided in SQL by the cheapestFirst scope (ASSESSMENTS.md D-35), the same scope the product catalogue
+ * uses.
  */
 final class PriceResolver
 {
