@@ -18,6 +18,10 @@ export function CustomerPicker() {
     return <ErrorMessage error={error} title="Couldn't load the customers." onRetry={reload} />
   }
 
+  let placeholder = 'Choose a customer…'
+  if (customers === undefined) placeholder = 'Loading customers…'
+  else if (customers.length === 0) placeholder = 'No customers yet'
+
   return (
     <div className="customer-picker">
       <label htmlFor="customer">Customer</label>
@@ -34,9 +38,7 @@ export function CustomerPicker() {
           })
         }
       >
-        <option value="">
-          {customers === undefined ? 'Loading customers…' : 'Choose a customer…'}
-        </option>
+        <option value="">{placeholder}</option>
         {customers?.map((customer) => (
           <option key={customer.id} value={customer.id}>
             {customer.is_loyal ? `${customer.name} (loyal customer)` : customer.name}

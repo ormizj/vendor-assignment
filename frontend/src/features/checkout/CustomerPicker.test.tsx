@@ -1,6 +1,6 @@
 import { screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '../../api/client'
+import { ApiError, api } from '../../api/client'
 import { customers } from '../../test/fixtures'
 import { renderWithProviders, storeCart, storedCart } from '../../test/renderApp'
 import { CustomerPicker } from './CustomerPicker'
@@ -35,6 +35,27 @@ describe('CustomerPicker', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Customer' }), 'Noah New')
 
     expect(storedCart()).toMatchObject({ customer_id: 2 })
+  })
+
+  it('shows an error with a retry that works when the customers fail to load', async () => {
+    vi.spyOn(api, 'getCustomers')
+      .mockRejectedValueOnce(new ApiError(500, 'The server had a problem. Please try again.'))
+      .mockResolvedValueOnce(customers)
+    const { user } = renderWithProviders(<CustomerPicker />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent("Couldn't load the customers.")
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByRole('option', { name: 'Noah New' })).toBeInTheDocument()
+  })
+
+  it('says so when there are no customers', async () => {
+    vi.spyOn(api, 'getCustomers').mockResolvedValue([])
+    renderWithProviders(<CustomerPicker />)
+
+    expect(await screen.findByRole('option', { name: 'No customers yet' })).toBeInTheDocument()
+    expect(screen.getAllByRole('option')).toHaveLength(1)
   })
 
   it('treats a stored customer the API no longer lists as none', async () => {

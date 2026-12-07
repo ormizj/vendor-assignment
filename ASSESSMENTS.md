@@ -1725,6 +1725,13 @@ Noah New and then Dana Loyal moves the total from 30300 to 28785.
 `is_loyal`. Noah New's third order makes him "Noah New (loyal customer)" in the picker, and his next quote
 includes "Loyal customer −5%" (D-07, D-18).
 
+**After an order the cart is emptied, but the customer stays chosen.** The reducer's `clear` keeps
+`customer_id`, as a signed-in shopper stays signed in after checkout. Ordering again needs no new choice.
+
+**An empty customer list** shows "No customers yet" in the picker, as a database migrated without `--seed`
+does. The cart and the review still ask the customer to choose one: without customers nothing can be
+priced, and the picker says why.
+
 **Trade-offs:** One extra click before the first price.
 
 ## D-47: Where API errors appear, and the limits the inputs enforce
