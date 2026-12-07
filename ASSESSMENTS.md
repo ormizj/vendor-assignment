@@ -1466,6 +1466,9 @@ between requests, as many storefronts do, or receives it complete.
 - **Tests:** Vitest with React Testing Library, user-event, jest-dom and jsdom. Tests mock the API at the
   `api/client.ts` boundary (`50-testing.md`).
 - **Styling:** one plain stylesheet. No CSS framework and no component library.
+- **Server data** is loaded by one small hook, `lib/useRequest.ts`, not by a data-fetching library. It
+  aborts a request whose key changed, can wait for a key to settle, keeps the previous data while the next
+  request runs, and exposes `{data, error, isLoading, reload}`. `api/client.ts` stays the only `fetch`.
 - **Node:** `package.json` declares `^22.22.2 || ^24.15.0 || >=26.0.0`. That is jsdom 31's range, the
   strictest of the dev tools.
 
@@ -1480,6 +1483,7 @@ strict TypeScript, ESLint with the react-hooks rules, Prettier, and as few depen
 | Test runner | Vitest: it shares the Vite config and transforms, and runs Jest-style tests | Jest: a second transform pipeline (Babel or ts-jest) for the same code |
 | DOM | jsdom, the environment most Testing Library examples assume | happy-dom: faster, but a less complete DOM |
 | Styling | one CSS file, semantic HTML | Tailwind, CSS Modules, a component kit: setup or dependencies a page of tables and forms doesn't need |
+| Server data | `useRequest`, about 60 lines | TanStack Query or SWR: caching, deduplication and retries that five calls don't need, plus a provider and a concept a reviewer must know. React 19's `use()` with Suspense: it needs a cache for its promises, which is the same library again |
 
 **Precedent:** `create-vite` is the setup React's own documentation lists for building a React app without
 a framework. Vitest is the test runner built for Vite, and React Testing Library is the usual choice
@@ -1490,6 +1494,8 @@ unusual. Putting Prettier inside `lint` means one command catches both lint and 
 `noUncheckedIndexedAccess` makes lookups in the 422 `errors` map type-safe.
 
 **Trade-offs:**
+- `useRequest` has no cache. Leaving the shop and coming back loads the products again, which is one small
+  request. Moving to TanStack Query later would replace the hook's call sites, not the API client.
 - The newest Vitest and jsdom need a newer Node than the README used to ask for: 22.22.2 or later, or
   24.15 or later, instead of 20.
 - The plain stylesheet means the UI is functional rather than polished, which is what the brief asks for.
