@@ -1,0 +1,44 @@
+import { ErrorMessage } from '../../components/ErrorMessage'
+import { useCart } from '../cart/useCart'
+import { useChosenCustomer, useCustomers } from './useCustomers'
+
+/**
+ * Stands in for signing in (ASSESSMENTS.md D-07). It starts empty, so nobody gets a loyalty discount they
+ * didn't choose (D-46). Whether a customer is loyal comes from the API; the discount itself only ever
+ * appears in a quote.
+ */
+export function CustomerPicker() {
+  const { dispatch } = useCart()
+  const { data: customers, error, isLoading, reload } = useCustomers()
+  const chosen = useChosenCustomer()
+
+  if (error !== undefined) {
+    return <ErrorMessage error={error} title="Couldn't load the customers." onRetry={reload} />
+  }
+
+  return (
+    <div className="customer-picker">
+      <label htmlFor="customer">Customer</label>
+      <select
+        id="customer"
+        value={chosen === null ? '' : String(chosen.id)}
+        disabled={customers === undefined && isLoading}
+        onChange={(event) =>
+          dispatch({
+            type: 'setCustomer',
+            customerId: event.target.value === '' ? null : Number(event.target.value),
+          })
+        }
+      >
+        <option value="">
+          {customers === undefined ? 'Loading customers…' : 'Choose a customer…'}
+        </option>
+        {customers?.map((customer) => (
+          <option key={customer.id} value={customer.id}>
+            {customer.is_loyal ? `${customer.name} (loyal customer)` : customer.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}

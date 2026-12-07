@@ -17,3 +17,9 @@ export function formatMoney(cents: Cents, currency: string): string {
 
   return formatter.format(cents / 100)
 }
+
+/**
+ * The currency of catalogue prices. GET /api/products sends unit prices without one, because the app has a
+ * single currency (D-02); quotes and orders carry their own `currency`, and those screens use it.
+ */
+export const CATALOGUE_CURRENCY = 'USD'

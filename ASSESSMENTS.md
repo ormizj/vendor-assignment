@@ -1447,8 +1447,8 @@ between requests, as many storefronts do, or receives it complete.
   subtotal cap (D-28) and the Idempotency-Key fingerprint (D-38).
 
 **Trade-offs:**
-- Reloading the page loses the cart, and a cart can't move between devices. Keeping it in `localStorage`
-  would fix a reload, and that is a frontend choice.
+- A cart can't move between devices. A reload keeps it, because the SPA saves it in `localStorage`
+  (D-45), the frontend choice this entry left open.
 - There is no abandoned-cart data and no stock reservation. Both are out of scope.
 - Each quote sends the whole cart again: at most 500 lines, about 15 KB (D-34).
 - **Upgrade path:** cart endpoints that store the lines and pass them to the same `CartInput`. The pipeline
@@ -1499,3 +1499,140 @@ unusual. Putting Prettier inside `lint` means one command catches both lint and 
 - The newest Vitest and jsdom need a newer Node than the README used to ask for: 22.22.2 or later, or
   24.15 or later, instead of 20.
 - The plain stylesheet means the UI is functional rather than polished, which is what the brief asks for.
+
+## D-43: The SPA uses React Router, with one URL per screen
+**Decision:**
+- **Routes:**
+  - `/` is the shop: the products and the cart.
+  - `/review` reviews the order and submits it.
+  - `/orders/:id` shows a placed order.
+  - Any other path shows a not-found page.
+- **Declarative mode:** `<BrowserRouter>` in `main.tsx`, and `<Routes>` in `App.tsx`. Tests render the same
+  `App` inside a `<MemoryRouter>`.
+- **The order page always loads `GET /api/orders/{id}`.** After a submit, the SPA navigates to
+  `/orders/{id}`, taking the id from the 201 body, and replaces `/review` in the history. It doesn't pass
+  the body through router state.
+
+**Context:** Frontend 4 to 6 are three screens: review, submit, then the created order. The user chose
+URLs over in-memory steps. D-33 already gave the order its own `GET`, "so the order screen still works
+after a reload or from a shared link".
+
+**Worked example** (the reference cart, placed as order 4):
+| | React Router (chosen) | In-memory steps |
+|---|---|---|
+| After submitting | `localhost:5173/orders/4`, read from `GET /api/orders/4` | the same screen, at `localhost:5173/` |
+| Reload on the order screen | order 4 again | back to the shop; the order is gone from view |
+| Sending the link to someone | opens order 4 | opens the shop |
+| Browser back from the order | back to the shop: the submit replaces `/review` in the history | leaves the app |
+| Dependencies | `react-router` | none |
+
+**Real-world precedent:**
+- Shopify's order status page and Amazon's order details each have their own URL, and that URL can be
+  reloaded and shared.
+- React Router is one of the routers React's documentation suggests for an app built without a framework.
+- Replacing the form's URL after a successful submit follows the usual post/redirect/get pattern, so Back
+  doesn't return to a submitted form.
+
+**Options considered:**
+| Option | Verdict |
+|---|---|
+| **React Router, declarative mode (chosen)** | The standard library, and the smallest form of it: no loaders or actions, which would duplicate `useRequest` (D-42) |
+| React Router data mode (`createBrowserRouter`, loaders) | Loading moves into route modules, a second data-loading pattern beside `useRequest` |
+| In-memory steps (`useState`) | No dependency, but the order screen is lost on reload and the order endpoint goes unused |
+| A hand-written `history.pushState` router | No dependency, but it is code a reviewer has to read and trust, where a standard library would do |
+
+**Why:**
+- The order URL makes D-33's promise real.
+- Reading the order back with `GET` means the order screen has one code path, whether it opened from a
+  submit, a reload or a link. The data is the stored snapshot either way, so it is what the 201 returned.
+- Router state isn't typed: an `Order` read from it would need a cast or a runtime check.
+
+**Trade-offs:**
+- **One dependency.** React Router 8 needs Node 22.22 or later, which the test tools already require
+  (D-42).
+- **One more request.** The order screen asks for an order the submit has just returned. That costs one
+  `GET` and a brief loading state.
+- **A server fallback in production.** A deep link like `/orders/4` needs the web server to answer every
+  path with `index.html`. Vite's dev and preview servers already do; a production host would be configured
+  the same way.
+
+## D-45: The cart is saved in `localStorage`
+**Decision:**
+- **What is saved:** the cart reducer's whole state, under the key `vendor-assignment.cart.v1`.
+  - The state is the API's request body, `customer_id` and `items: [{product_id, quantity}]`, plus
+    `checkout_key`, the Idempotency-Key for placing that cart (D-38).
+  - Product names and prices are not saved. The shop shows them from the catalogue, and the review shows
+    them from the quote.
+  - The cart is saved on every change.
+- **Checked when it is loaded,** because a stored value can come from an older version of the app or be
+  edited by hand. Anything the API couldn't accept is dropped, and the cart starts empty:
+  - a value that isn't an object
+  - ids that aren't positive integers
+  - quantities outside 1–9999 (D-21)
+  - a product twice (D-14)
+  - more than 500 lines (D-34)
+  - an empty checkout key, or one over 255 characters
+- **Storage that refuses a read or a write** (a private mode, a full quota) gives an empty cart or a cart
+  that isn't saved. It never gives an error.
+- **A stored customer that the customer list no longer contains** counts as none chosen (D-46).
+
+**Context:** D-41 keeps the cart in the client and left reload behaviour to the frontend. The user chose to
+keep the cart across reloads.
+
+**Worked example:** Dana builds the reference cart and opens `/review`, then the page reloads:
+| | Saved in localStorage (chosen) | In memory only |
+|---|---|---|
+| After the reload | the same 3 lines, the same customer, and a fresh quote of 28785 | "Your cart is empty" |
+| A submit timed out, then the page reloaded and she submits again | the saved `checkout_key` is sent again, so the API replays order 4 (D-38) | a new key, so a second order if the first one had committed |
+| A product lost its last offer while saved | the line stays; the quote's 422 "The product has no available offer." shows next to it (D-47) | not applicable |
+
+**Real-world precedent:** Storefronts keep the cart across reloads. Shopify's online store keeps a cart
+token in a cookie and the cart on its servers. A client-side cart, like ours (D-41), keeps itself in the
+browser's own storage.
+
+**Options considered:**
+- `localStorage` (chosen): it survives reloads and new tabs.
+- `sessionStorage`: it is lost when the tab closes, and isn't shared with a new tab.
+- A cookie: it is sent to the API on every request, although the API keeps no cart.
+- Memory only: the cart is lost on every reload.
+
+**Why:**
+- A reload no longer throws the cart away.
+- Saving the request body itself means there is nothing to translate when it is sent.
+- Saving `checkout_key` with it means a reload in the middle of a checkout can't place a second order.
+
+**Trade-offs:**
+- **No sync between open tabs.** Each tab saves its own copy, and the last change wins on the next load.
+- **A saved cart can go stale.** The quote and the order always re-price it on the server (D-17), and a
+  line that can no longer be ordered shows the API's 422 next to it.
+- **The key is versioned.** Changing the stored shape means a new key, and old carts are simply not read.
+
+## D-46: The customer picker starts empty
+**Decision:**
+- **Placement:** the picker sits in the header, so it can be changed on any screen.
+- **On a first visit** nothing is chosen ("Choose a customer…"). The cart then asks for a customer before
+  it shows prices or discounts. The choice is saved with the cart (D-45), so a reload keeps it.
+- **Labels:** a customer the API marks `is_loyal` shows as "Dana Loyal (loyal customer)". The SPA never
+  decides loyalty itself, and the loyalty discount appears only in a quote.
+- **A stored customer id that `GET /api/customers` doesn't list** shows as none chosen, so a stale cart
+  never asks for a quote for an unknown customer.
+
+**Context:** The picker stands in for signing in (D-07). It could start empty, or with the first customer
+chosen. Which one it starts with changes what a first-time visitor sees.
+
+**Worked example** (the reference cart, on a first visit):
+| | Starts empty (chosen) | First customer chosen |
+|---|---|---|
+| Cart before choosing | the lines, and "Choose a customer to see your prices and discounts" | 28785, including "Loyal customer −5%" for Dana |
+| Who gets the loyalty discount | only someone who picked Dana | everyone who doesn't change the picker |
+| Clicks to the first quote | one more (choose a customer) | none |
+
+**Real-world precedent:** A storefront prices for the signed-in customer, and a guest is never given a
+returning customer's discount. A support agent's "act as customer" picker (Shopify's draft orders, for
+example) starts with no customer chosen.
+
+**Why:** The loyalty discount (Task 4, `LoyaltyCustomerDiscountRule`) is the one discount that depends on
+who is buying. Making the choice explicit shows a reviewer where the loyalty discount comes from: choosing
+Noah New and then Dana Loyal moves the total from 30300 to 28785.
+
+**Trade-offs:** One extra click before the first price. The customer list is loaded once per page load.
