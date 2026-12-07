@@ -274,14 +274,16 @@ crash at exactly the wrong moment can log one notification twice.
 
 ## D-09: A quote endpoint instead of calculating prices on the frontend
 **Decision:** `POST /api/cart/quote` runs the full pricing and discount pipeline without saving anything.
-The review screen displays its result.
+The review screen displays its result, and so does the cart, which asks for a quote after each pause in
+editing (D-44).
 
 **Context:** The frontend must show the selected vendor, price and discounts before the order is submitted.
 
 **Why:** There is one source of truth. If the frontend reimplemented pricing, the two versions could
 disagree, and the order a customer sees would differ from the one they're charged for.
 
-**Trade-offs:** The review step makes an extra request.
+**Trade-offs:** The review step makes an extra request, and the live cart makes one per pause in editing
+(D-44).
 
 ## D-10: Pest, and what the tests cover
 **Decision:** Backend tests use Pest, with feature tests for the order endpoint and unit tests for the
@@ -294,6 +296,23 @@ bonus list: vendor grouping, lowest price, discounts and job dispatching.
 **Update:** `tests/Unit` has no app, so a class test that needs config, the container, an accessor or the
 database lives in `tests/Feature`. That applies to the loyalty rule, `is_loyal`, the job and the rule
 registration. The folder follows the test's needs; see `50-testing.md`.
+
+**Frontend, as built** (Vitest, React Testing Library and jsdom, D-42): the tests mock the API at the
+`api/client.ts` boundary and use fixtures captured from the seeded API. They cover:
+- the client: error mapping, the `Idempotency-Key` header, and unwrapping `data`
+- `formatMoney`
+- `useRequest`: stale responses and the debounce
+- the cart reducer and its saved copy
+- the product list
+- the live-priced cart, including a 422 next to the right line, and a deliberately inconsistent quote shown
+  unchanged to prove the UI never recalculates
+- the review
+- the submit flow: disabled while pending, errors, a retry with the same key, and a success screen showing
+  the sub-orders
+- the order page
+
+The full flow, including the vendor-notification log lines, is checked in a browser with the Playwright MCP
+(`80-workflow.md`).
 
 ## D-11: AI tooling committed with the submission
 **Decision:** We commit `.claude/` (the rules, skills, subagents and settings), `.mcp.json` and
@@ -838,7 +857,9 @@ reference to the live customer record. (Shopify does snapshot the billing and sh
 assignment has none.) Renaming a customer therefore shows the new name on their past orders.
 
 ## D-30: The SPA reaches the API through the Vite dev proxy, not CORS
-**Decision:** `frontend/vite.config.ts` proxies `/api` to `http://localhost:8000`. `api/client.ts` calls
+**Decision:** `frontend/vite.config.ts` proxies `/api` to `http://127.0.0.1:8000`, the address
+`php artisan serve` listens on (naming the address avoids `localhost` resolving to IPv6 `::1`, where
+nothing listens). `api/client.ts` calls
 relative paths such as `/api/cart/quote`, so there is no API base-URL variable. The backend keeps
 Laravel's default CORS settings and publishes no `config/cors.php`.
 

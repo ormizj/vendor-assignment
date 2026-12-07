@@ -120,6 +120,44 @@ The dev server forwards every `/api` request to `http://127.0.0.1:8000`, where `
 listens, so the browser sees one origin and there is no CORS setup and no API URL to configure
 (ASSESSMENTS.md D-30).
 
+### Using the app
+1. **Shop (`/`).**
+   - The product list shows each product's best vendor and unit price. The Wall clock has no offer and
+     can't be added.
+   - Choose a customer in the header: Dana Loyal is a loyal customer, and Noah New isn't.
+   - Add products and set their quantities. After each pause in editing, the cart asks the API for a quote
+     and shows each line's vendor, unit price, discounts and total, plus the order total.
+2. **Review (`/review`).** The order is priced again by the server and grouped by vendor, with a
+   **Place order** button.
+3. **Order (`/orders/{id}`).**
+   - The placed order and its vendor sub-orders. Each sub-order starts as "Pending notification".
+   - Run the queue worker (above), then press **Refresh status** to see "Vendor notified".
+   - The page reads `GET /api/orders/{id}`, so it survives a reload.
+
+To try the reference cart, choose Dana Loyal and add a USB-C cable × 12, Headphones × 2 and a Notebook × 3.
+The total is $287.85: Vendor A $116.85 and Vendor B $171.00, with "Electronics −10%" and "Loyal customer
+−5%". Choose Noah New instead and the loyalty line disappears, leaving $303.00.
+
+Every price, discount and total on screen comes from the API; the frontend only formats them. The cart is
+saved in the browser's `localStorage`, so a reload keeps it. A retried **Place order** sends the same
+`Idempotency-Key`, so it can't place the order twice.
+
+```
+frontend/src/
+  api/         client.ts (the only fetch) and types.ts (the API's JSON, key for key)
+  features/    products, cart, checkout (customer picker, quote, review, submit) and orders
+  components/  shared display pieces, including the vendor breakdown on the review and order screens
+  lib/         formatMoney and useRequest
+```
+
+The frontend decisions are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
+- D-42: the stack and tooling
+- D-43: one URL per screen
+- D-44: the live quote in the cart
+- D-45: the saved cart
+- D-46: the customer picker
+- D-47: where errors appear
+
 ### Tests and quality checks
 ```sh
 cd frontend
