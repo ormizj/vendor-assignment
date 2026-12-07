@@ -42,7 +42,8 @@ Money is integer cents. Every key listed is always present unless marked *order 
 - **Quote / Order:**
   - `customer {id, name}`. There is no `is_loyal` here: the applied discounts are the record.
   - `currency`, `subtotal`, `discount_total`, `total`
-  - `discounts[]`: a summary grouped by `rule_key` and `label`
+  - `discounts[]`: a summary grouped by `rule_key` and `label`, in the order each first appears
+    (sub-orders by vendor id, then each line's discounts; D-33)
   - `sub_orders[]`
   - *order only:* `id`, `placed_at` (the order's `created_at`)
 - **Sub-order:** `vendor {id, name}`, `subtotal`, `discount_total`, `total`, `items[]`. *Order only:* `id`,

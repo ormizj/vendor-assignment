@@ -187,6 +187,38 @@ describe('stage 1: line rules', function () {
         'category rule listed first' => [true],
     ]);
 
+    it('applies the quantity discount on a line the category rule does not cover: 250 on 10 × 500 stationery', function () {
+        $rules = [
+            new QuantityThresholdDiscountRule([10 => 500]),
+            new CategoryDiscountRule(['electronics' => 1000]),
+        ];
+
+        // 5% of 5000 = 250; the category map has no 'stationery', so the quantity rule is the only candidate.
+        $quoted = (new DiscountEngine($rules))->apply([engineLine(1, 10, 500, 'stationery', 'Stationery')], new Customer);
+
+        expect($quoted[0]->discounts)->toEqual([
+            new AppliedDiscount('quantity', '10+ units −5%', DiscountScope::Line, 250),
+        ])->and($quoted[0]->discountTotal)->toBe(250)
+            ->and($quoted[0]->total)->toBe(4750);
+    });
+
+    it('applies only the largest line discount: quantity 1800 beats category 1200 on 12 × 1000 electronics', function (bool $categoryFirst) {
+        $quantity = new QuantityThresholdDiscountRule([10 => 1500]);
+        $category = new CategoryDiscountRule(['electronics' => 1000]);
+        $rules = $categoryFirst ? [$category, $quantity] : [$quantity, $category];
+
+        // 15% of 12000 = 1800 against 10% of 12000 = 1200: the larger amount wins whatever the config order.
+        $quoted = (new DiscountEngine($rules))->apply([engineLine(1, 12, 1000, 'electronics', 'Electronics')], new Customer);
+
+        expect($quoted[0]->discounts)->toEqual([
+            new AppliedDiscount('quantity', '10+ units −15%', DiscountScope::Line, 1800),
+        ])->and($quoted[0]->discountTotal)->toBe(1800)
+            ->and($quoted[0]->total)->toBe(10200);
+    })->with([
+        'quantity rule listed first' => [false],
+        'category rule listed first' => [true],
+    ]);
+
     it('gives an equal line discount to the rule listed earlier', function (string $first, string $second) {
         $rules = [
             engineFixedRule($first, DiscountScope::Line, 100),

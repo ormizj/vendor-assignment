@@ -332,6 +332,79 @@ describe('POST /api/orders', function () {
             ->and($pushedIds)->toBe($subOrderIds);
     });
 
+    it('applies all three rule types in one order: quantity on one line, category on another, loyalty across both', function () {
+        $catalogue = placeReferenceCatalogue();
+
+        // Notebook 10 × 500 = 5000 (Vendor A by the tie-break): quantity −250 → 4750; stationery has no category discount.
+        // Headphones 1 × 10000 (Vendor B): category −1000 → 9000; one unit is below the quantity threshold.
+        // Loyalty: percentOf(13750, 500) = 687.5 → 688. allocate(688, [4750, 9000]): exact 237.67 and 450.33,
+        // floors [237, 450], and the leftover cent goes to the larger remainder (Notebook) → [238, 450].
+        $response = postJson('/api/orders', [
+            'customer_id' => $catalogue['customer']->id,
+            'items' => [
+                ['product_id' => $catalogue['notebook']->id, 'quantity' => 10],
+                ['product_id' => $catalogue['headphones']->id, 'quantity' => 1],
+            ],
+        ])->assertCreated();
+
+        $order = $response->json('data');
+        $notebook = $order['sub_orders'][0]['items'][0];
+        $headphones = $order['sub_orders'][1]['items'][0];
+
+        $quantity = ['rule_key' => 'quantity', 'label' => '10+ units −5%', 'scope' => DiscountScope::Line];
+        $category = ['rule_key' => 'category', 'label' => 'Electronics −10%', 'scope' => DiscountScope::Line];
+        $loyalty = ['rule_key' => 'loyalty', 'label' => 'Loyal customer −5%', 'scope' => DiscountScope::Order];
+        $stored = fn (array $rule, int $amount): array => [...$rule, 'amount' => $amount];
+        $json = fn (array $rule, int $amount): array => [...$rule, 'scope' => $rule['scope']->value, 'amount' => $amount];
+        $pick = fn (array $row, string ...$keys): array => array_map(fn (string $key): mixed => $row[$key], array_combine($keys, $keys));
+
+        expect($pick($order, 'subtotal', 'discount_total', 'total'))->toBe(['subtotal' => 15000, 'discount_total' => 1938, 'total' => 13062])
+            // Grouped by rule_key and label, in order of first appearance; sub-orders by vendor id, so Notebook's rows come first.
+            ->and($order['discounts'])->toBe([$json($quantity, 250), $json($loyalty, 688), $json($category, 1000)])
+            ->and(array_column($order['sub_orders'], 'vendor'))->toBe([
+                ['id' => 1, 'name' => 'Vendor A'],
+                ['id' => 2, 'name' => 'Vendor B'],
+            ])
+            ->and($pick($order['sub_orders'][0], 'subtotal', 'discount_total', 'total'))->toBe(['subtotal' => 5000, 'discount_total' => 488, 'total' => 4512])
+            ->and($pick($order['sub_orders'][1], 'subtotal', 'discount_total', 'total'))->toBe(['subtotal' => 10000, 'discount_total' => 1450, 'total' => 8550])
+            ->and($order['sub_orders'][0]['items'])->toHaveCount(1)
+            ->and($order['sub_orders'][1]['items'])->toHaveCount(1)
+            ->and($notebook['product']['id'])->toBe($catalogue['notebook']->id)
+            ->and($pick($notebook, 'quantity', 'unit_price', 'line_subtotal', 'discount_total', 'line_total'))
+            ->toBe(['quantity' => 10, 'unit_price' => 500, 'line_subtotal' => 5000, 'discount_total' => 488, 'line_total' => 4512])
+            ->and($notebook['discounts'])->toBe([$json($quantity, 250), $json($loyalty, 238)])
+            ->and($headphones['product']['id'])->toBe($catalogue['headphones']->id)
+            ->and($pick($headphones, 'quantity', 'unit_price', 'line_subtotal', 'discount_total', 'line_total'))
+            ->toBe(['quantity' => 1, 'unit_price' => 10000, 'line_subtotal' => 10000, 'discount_total' => 1450, 'line_total' => 8550])
+            ->and($headphones['discounts'])->toBe([$json($category, 1000), $json($loyalty, 450)])
+            ->and(placeStoredDiscounts($order['id'], $catalogue['notebook']->id))->toBe([$stored($quantity, 250), $stored($loyalty, 238)])
+            ->and(placeStoredDiscounts($order['id'], $catalogue['headphones']->id))->toBe([$stored($category, 1000), $stored($loyalty, 450)]);
+    });
+
+    it('applies the quantity discount from the 10th unit of a line, not the 9th', function (int $units, ?int $expectedDiscount) {
+        // A new customer, so loyalty can't apply; stationery, so the category rule can't either.
+        $catalogue = placeReferenceCatalogue(priorOrders: 0);
+
+        $order = postJson('/api/orders', [
+            'customer_id' => $catalogue['customer']->id,
+            'items' => [['product_id' => $catalogue['notebook']->id, 'quantity' => $units]],
+        ])->assertCreated()->json('data');
+
+        $subtotal = $units * 500;
+        $discount = $expectedDiscount ?? 0;
+        $quantityRow = ['rule_key' => 'quantity', 'label' => '10+ units −5%', 'scope' => DiscountScope::Line, 'amount' => $discount];
+
+        expect(placeStoredDiscounts($order['id'], $catalogue['notebook']->id))->toBe($expectedDiscount === null ? [] : [$quantityRow])
+            ->and($order['sub_orders'][0]['items'][0]['discounts'])->toBe($expectedDiscount === null ? [] : [[...$quantityRow, 'scope' => 'line']])
+            ->and($order['subtotal'])->toBe($subtotal)
+            ->and($order['discount_total'])->toBe($discount)
+            ->and($order['total'])->toBe($subtotal - $discount);
+    })->with([
+        '9 units: below the threshold, no discount' => [9, null],
+        '10 units: at the threshold, 5% of 5000' => [10, 250],
+        '11 units: above the threshold, 5% of 5500' => [11, 275],
+    ]);
+
     it('splits an order discount with a leftover cent exactly across vendor sub-orders', function () {
         // Loyalty at 3.33%: percentOf(3000, 333) = 100, split [34, 33, 33] over three equal lines.
         config(['discounts.loyalty.basis_points' => 333]);

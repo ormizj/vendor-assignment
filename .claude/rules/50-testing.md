@@ -25,7 +25,8 @@ paths:
 - **Vendor grouping:** N distinct vendors give N sub-orders, each containing exactly its own items.
 - **Lowest-price selection:** the cheapest offer is chosen, and a tie goes to the lowest vendor id.
 - **Discount application:** discounts are stored per item, and the totals on the order and each sub-order
-  are correct.
+  are correct. Each line rule wins a line in at least one order: quantity on a line no category rule
+  covers, and category where both apply.
 - **Job dispatching:** `Queue::assertPushed(NotifyVendorJob::class, N)`, with a closure that checks each job
   carries the correct sub-order.
 - **Validation:** unknown product, a product with no offers, a duplicate product, a quantity of 0, a

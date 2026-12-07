@@ -260,7 +260,8 @@ that the grading point has its own class and its own test (D-20).
   total }` per vendor, sorted by vendor id. The lines keep their cart order within a group.
 - `QuoteCart` then builds `Quote { Customer customer; list<QuotedSubOrder> subOrders; subtotal;
   discountTotal; total; list<AppliedDiscount> discounts }`, where `discounts` is a summary grouped by
-  `rule_key` and `label`.
+  `rule_key` and `label`, in the order each first appears: sub-orders by vendor id, then each line's own
+  discounts in order (D-33).
 - The totals are computed in the DTOs' named constructors (`QuotedSubOrder::fromLines()`,
   `Quote::fromSubOrders()`). Every total is a sum of the level below it, so
   `order = Σ sub-orders = Σ lines` holds by construction.
@@ -527,14 +528,14 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Unit/Support/MoneyTest.php` | rounding half up; `allocate` sums exactly, including a leftover case and the largest allowed subtotal |
 | `tests/Unit/Discounts/QuantityThresholdDiscountRuleTest.php` | 9 / 10 / 11 units (dataset); highest tier wins; amount and label |
 | `tests/Unit/Discounts/CategoryDiscountRuleTest.php` | a mapped category applies, an unmapped one doesn't; amount and label |
-| `tests/Unit/Discounts/DiscountEngineTest.php` | the engine built from hand-made rules: the best line rule wins; the config-order tie-break; the best order rule wins; allocation sums exactly, including a leftover case; no line below 0 |
+| `tests/Unit/Discounts/DiscountEngineTest.php` | the engine built from hand-made rules: the best line rule wins whichever is listed first (category over quantity, and quantity over category at a higher rate); the quantity rule applies where no category rule does; the config-order tie-break; the best order rule wins; allocation sums exactly, including a leftover case; no line below 0 |
 | `tests/Feature/Orders/PriceResolverTest.php` | the cheapest offer wins; an exact tie goes to the lowest vendor id; cart order kept; one offers query for any cart size; a product with no offer is a 422 keyed `items.N.product_id` |
 | `tests/Unit/Orders/VendorGrouperTest.php` | one group per vendor, sorted by vendor id, each with exactly its own lines; the totals add up |
 | `tests/Feature/Discounts/LoyaltyCustomerDiscountRuleTest.php` | applies for a loyal customer and not otherwise; amount and label (reads the `is_loyal` accessor, so it needs the app) |
 | `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 2 orders and true at 3 |
 | `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order |
 | `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API (§6.3) |
-| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); a leftover cent split across vendor sub-orders; price and name snapshots; loyalty from prior orders only |
+| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); all three rule types in one order, with quantity and category each winning a line and a leftover loyalty cent (13062 / 4512 / 8550); the quantity threshold at 9 / 10 / 11 units; a leftover cent split across vendor sub-orders; price and name snapshots; loyalty from prior orders only |
 | `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset; every copy of a repeated id is flagged; the subtotal cap at $999,999.99 and one cent over |
 | `tests/Feature/Orders/QuoteCartTest.php` | the quote matches the placed order exactly and writes no rows |
 | `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way writes nothing and notifies nobody, which fails without `afterCommit()` or without the transaction |
