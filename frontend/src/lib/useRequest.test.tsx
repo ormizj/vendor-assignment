@@ -98,4 +98,21 @@ describe('useRequest', () => {
 
     await waitFor(() => expect(result.current.data).toBe(2))
   })
+
+  it('treats a key that comes back as a new request, not as already loaded', async () => {
+    const pending = deferred<string>()
+    let call = 0
+    const { result, rerender } = renderHook(
+      ({ key }) => useRequest(key, () => (++call === 1 ? Promise.resolve('A1') : pending.promise)),
+      { initialProps: { key: 'a' as string | null } },
+    )
+    await waitFor(() => expect(result.current.data).toBe('A1'))
+
+    rerender({ key: null })
+    rerender({ key: 'a' })
+
+    expect(result.current.isLoading).toBe(true)
+    pending.resolve('A2')
+    await waitFor(() => expect(result.current).toMatchObject({ data: 'A2', isLoading: false }))
+  })
 })

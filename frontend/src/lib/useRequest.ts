@@ -31,7 +31,17 @@ export function useRequest<T>(
   { delayMs = 0 }: { delayMs?: number } = {},
 ): RequestState<T> {
   const [attempt, setAttempt] = useState(0)
+  const [lastKey, setLastKey] = useState(key)
   const [settled, setSettled] = useState<Settled<T> | null>(null)
+
+  // Every change of key is a new attempt, so a key that comes back (A → B → A, or A → none → A) is
+  // loaded again instead of passing off the old result as fresh. React's pattern for adjusting state
+  // when a value changes during render.
+  if (key !== lastKey) {
+    setLastKey(key)
+    setAttempt((count) => count + 1)
+  }
+
   const requestId = key === null ? null : `${attempt}:${key}`
   const load = useEffectEvent((signal: AbortSignal) => fetcher(signal))
 
