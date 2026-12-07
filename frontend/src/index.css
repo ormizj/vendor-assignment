@@ -410,3 +410,8 @@ a.button.primary {
 .order-meta {
   color: var(--muted);
 }
+
+.line-items .field-error {
+  display: block;
+  font-weight: 400;
+}

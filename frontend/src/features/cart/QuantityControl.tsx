@@ -53,7 +53,7 @@ export function QuantityControl({ productName, quantity, onChange }: QuantityCon
         +
       </button>
       {draftIsInvalid && (
-        <span id={hintId} className="field-hint">
+        <span id={hintId} className="field-hint" role="status">
           Enter a whole number from {MIN_QUANTITY} to {MAX_QUANTITY}.
         </span>
       )}

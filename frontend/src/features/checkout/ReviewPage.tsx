@@ -9,6 +9,7 @@ import { useCart } from '../cart/useCart'
 import { useChosenCustomer, useCustomers } from './useCustomers'
 import { usePlaceOrder } from './usePlaceOrder'
 import { quoteInput, useQuote } from './useQuote'
+import { errorsByProduct } from './validationErrors'
 
 /**
  * Frontend 4 and 5: the order as the server will price it, grouped by vendor, and the button that places
@@ -72,19 +73,36 @@ export function ReviewPage() {
           Ordering as <strong>{quote.data.customer.name}</strong>. Prices, discounts and totals are
           calculated by the server.
         </p>
-        <OrderBreakdown quote={quote.data} isUpdating={quote.isLoading} />
-        <div className="place-order">
+        <OrderBreakdown
+          quote={quote.data}
+          isUpdating={quote.isLoading}
+          lineErrors={errorsByProduct(submit.error, cart.items)}
+        />
+        <form
+          className="place-order"
+          aria-busy={submit.isPending}
+          onSubmit={(event) => {
+            event.preventDefault()
+            retry()
+          }}
+        >
           {submit.error !== undefined && <SubmitError error={submit.error} onRetry={retry} />}
           <button
-            type="button"
+            type="submit"
             className="primary"
             disabled={input === null || quote.isLoading || submit.isPending}
-            onClick={retry}
           >
             {submit.isPending ? 'Placing order…' : 'Place order'}
           </button>
-          <Link to="/">Back to the cart</Link>
-        </div>
+          {submit.isPending ? (
+            // Leaving mid-request would hide the outcome of an order that may already be placed.
+            <span className="muted" aria-disabled="true">
+              Back to the cart
+            </span>
+          ) : (
+            <Link to="/">Back to the cart</Link>
+          )}
+        </form>
       </>
     )
   }

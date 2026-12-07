@@ -7,10 +7,13 @@ export function LineItemsTable({
   items,
   currency,
   caption,
+  lineErrors,
 }: {
   items: LineItem[]
   currency: string
   caption: string
+  /** 422 messages by product id, shown under the product they name (D-47). */
+  lineErrors?: ReadonlyMap<number, string[]>
 }) {
   return (
     <table className="line-items">
@@ -39,6 +42,11 @@ export function LineItemsTable({
             <th scope="row">
               {item.product.name}
               <span className="category">{item.product.category.name}</span>
+              {lineErrors?.get(item.product.id)?.map((message) => (
+                <span key={message} className="field-error">
+                  {message}
+                </span>
+              ))}
             </th>
             <td className="numeric">{item.quantity}</td>
             <td className="numeric">

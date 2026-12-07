@@ -116,7 +116,7 @@ export function CartPanel({ products }: { products: Product[] | undefined }) {
             })}
           </ul>
 
-          <div className="cart-summary" aria-live="polite">
+          <div className="cart-summary">
             {customer === null ? (
               customers.data === undefined && customers.isLoading ? (
                 <Spinner label="Loading customers…" />
@@ -141,8 +141,12 @@ export function CartPanel({ products }: { products: Product[] | undefined }) {
               <Spinner label="Pricing your cart…" />
             ) : (
               <>
-                {isUpdating && <p className="updating">Updating prices…</p>}
-                <div className={isUpdating ? 'is-updating' : undefined}>
+                {isUpdating && (
+                  <p role="status" className="updating">
+                    Updating prices…
+                  </p>
+                )}
+                <div className={isUpdating ? 'is-updating' : undefined} aria-live="polite">
                   <Totals {...quote.data} />
                 </div>
                 <Link to="/review" className="button primary">

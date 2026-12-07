@@ -15,9 +15,11 @@ const STATUS_LABELS: Record<SubOrderStatus, string> = {
 export function SubOrderCard({
   subOrder,
   currency,
+  lineErrors,
 }: {
   subOrder: QuotedSubOrder | PlacedSubOrder
   currency: string
+  lineErrors?: ReadonlyMap<number, string[]>
 }) {
   const headingId = useId()
 
@@ -35,6 +37,7 @@ export function SubOrderCard({
         items={subOrder.items}
         currency={currency}
         caption={`Items from ${subOrder.vendor.name}`}
+        lineErrors={lineErrors}
       />
       <dl className="sub-order-totals">
         <div>
@@ -43,12 +46,14 @@ export function SubOrderCard({
             <Money cents={subOrder.subtotal} currency={currency} />
           </dd>
         </div>
-        <div>
-          <dt>Vendor discounts</dt>
-          <dd>
-            <Money cents={subOrder.discount_total} currency={currency} deduction />
-          </dd>
-        </div>
+        {subOrder.discount_total !== 0 && (
+          <div>
+            <dt>Vendor discounts</dt>
+            <dd>
+              <Money cents={subOrder.discount_total} currency={currency} deduction />
+            </dd>
+          </div>
+        )}
         <div className="totals-total">
           <dt>Vendor total</dt>
           <dd>

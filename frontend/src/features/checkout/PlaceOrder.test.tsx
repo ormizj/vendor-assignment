@@ -262,4 +262,36 @@ describe('placing the order', () => {
     expect(api.getOrder).not.toHaveBeenCalled()
     expect(storedCart()).toMatchObject({ customer_id: 1, items: referenceCart.items })
   })
+
+  it('shows a 422 on a line next to that product, in its vendor group', async () => {
+    vi.spyOn(api, 'placeOrder').mockRejectedValue(
+      new ApiError(422, 'The product has no available offer.', {
+        'items.1.product_id': ['The product has no available offer.'],
+      }),
+    )
+    storeReferenceCart()
+    const { user, button } = await openReview()
+
+    await user.click(button)
+
+    await screen.findByText("Your order wasn't placed.")
+    const headphones = within(vendorSection('Vendor B')).getByRole('row', { name: /Headphones/ })
+    expect(headphones).toHaveTextContent('The product has no available offer.')
+    expect(
+      within(vendorSection('Vendor A')).queryByText('The product has no available offer.'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('keeps the customer on the page while the order is being placed', async () => {
+    const pending = deferred<Order>()
+    vi.spyOn(api, 'placeOrder').mockReturnValue(pending.promise)
+    storeReferenceCart()
+    const { user, button } = await openReview()
+
+    await user.click(button)
+
+    expect(screen.queryByRole('link', { name: 'Back to the cart' })).not.toBeInTheDocument()
+    await act(async () => pending.resolve(referenceOrder))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Order #4' })).toBeInTheDocument()
+  })
 })

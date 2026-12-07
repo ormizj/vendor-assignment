@@ -1715,7 +1715,7 @@ be ordered yet." Where each message appears depends on its field:
 | `customer_id` (422) | an unknown customer | at the foot of the cart |
 | no response (status 0) | "Could not reach the server. …" | where the request was made, with Retry |
 | 5xx, or a body that isn't JSON | "The server had a problem. Please try again." | the same, with Retry |
-| any 422 on Place order | the cart became invalid since its quote, or `idempotency_key` | above the button, as "Your order wasn't placed.", with no retry: the cart has to change first |
+| any 422 on Place order | the cart became invalid since its quote, or `idempotency_key` | above the button, as "Your order wasn't placed.", with no retry: the cart has to change first. An `items.N.*` message also appears under that product, in its vendor group |
 | status 0 or 5xx on Place order | a timeout | "We couldn't confirm your order. Retrying is safe: it won't be placed twice.", with a retry that sends the same Idempotency-Key (D-38) |
 | 404 on an order | `{"message": "Order not found."}` (D-27) | on the order page, with no retry |
 | an order URL that isn't 1–18 digits | `/orders/abc` | "Order not found.", without calling the API, whose route would answer with Laravel's route-not-found text |
@@ -1751,6 +1751,14 @@ limit) on that line. Browsers do the same for `<input min max>`: a value out of 
 **Why:** A message next to its line says which product to change. Keeping the API's words means a new
 validation rule needs no frontend change.
 
-**Trade-offs:** Laravel's default wording for a line's field reads "The items.1.quantity field …" for the
+**While an order is being placed,** the review page hides its "Back to the cart" link, so the customer
+can't leave and miss the outcome of an order that may already be placed. The submit is a `<form>`, so
+pressing Enter also places the order.
+
+**Trade-offs:**
+- The header's customer picker stays enabled during a submit. Choosing another customer mid-request clears
+  the key, so a retry after an ambiguous failure counts as a new order, and could duplicate the first if
+  that one committed. That takes a deliberate change during a request of a few hundred milliseconds.
+- Laravel's default wording for a line's field reads "The items.1.quantity field …" for the
 rare errors the inputs can't prevent. The quantity limits are written twice: in the FormRequest and in the
 cart (`MIN_QUANTITY`, `MAX_QUANTITY`, `MAX_LINES`).

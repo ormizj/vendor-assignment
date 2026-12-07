@@ -10,9 +10,12 @@ import { Totals } from './Totals'
 export function OrderBreakdown({
   quote,
   isUpdating = false,
+  lineErrors,
 }: {
   quote: Quote
   isUpdating?: boolean
+  /** 422 messages by product id, shown under the line they name (D-47). */
+  lineErrors?: ReadonlyMap<number, string[]>
 }) {
   return (
     <div
@@ -21,7 +24,12 @@ export function OrderBreakdown({
     >
       <h2>By vendor</h2>
       {quote.sub_orders.map((subOrder) => (
-        <SubOrderCard key={subOrder.vendor.id} subOrder={subOrder} currency={quote.currency} />
+        <SubOrderCard
+          key={subOrder.vendor.id}
+          subOrder={subOrder}
+          currency={quote.currency}
+          lineErrors={lineErrors}
+        />
       ))}
       <h2>Order total</h2>
       <Totals {...quote} />

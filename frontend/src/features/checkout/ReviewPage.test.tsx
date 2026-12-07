@@ -88,4 +88,57 @@ describe('the review page', () => {
     expect(alert).toHaveTextContent('The product has no available offer.')
     expect(screen.getByRole('link', { name: 'Back to the cart' })).toHaveAttribute('href', '/')
   })
+
+  it('shows every vendor and line figure exactly as the server sent it', async () => {
+    // Deliberately inconsistent: none of these add up, so a UI that summed lines or discounts would show
+    // other numbers.
+    const [vendorA, vendorB] = referenceQuote.sub_orders
+    const [cable, notebook] = vendorA!.items
+    const odd = {
+      ...referenceQuote,
+      sub_orders: [
+        {
+          ...vendorA!,
+          subtotal: 1,
+          discount_total: 2,
+          total: 3,
+          items: [
+            {
+              ...cable!,
+              line_subtotal: 4,
+              line_total: 5,
+              discounts: [{ ...cable!.discounts[0]!, amount: 6 }],
+            },
+            notebook!,
+          ],
+        },
+        vendorB!,
+      ],
+    }
+    vi.spyOn(api, 'quoteCart').mockResolvedValue(odd)
+    storeReferenceCart()
+    renderApp('/review')
+
+    const section = await screen.findByRole('region', { name: 'Vendor A' })
+    expect(within(section).getByText('Vendor subtotal').nextSibling).toHaveTextContent('$0.01')
+    expect(within(section).getByText('Vendor discounts').nextSibling).toHaveTextContent('−$0.02')
+    expect(within(section).getByText('Vendor total').nextSibling).toHaveTextContent('$0.03')
+    const cableRow = within(section).getByRole('row', { name: /USB-C cable/ })
+    expect(cableRow).toHaveTextContent('$0.04')
+    expect(cableRow).toHaveTextContent('−$0.06')
+    expect(cableRow).toHaveTextContent('$0.05')
+  })
+
+  it('leaves out a vendor discounts row when the vendor has no discount', async () => {
+    const [vendorA, vendorB] = referenceQuote.sub_orders
+    vi.spyOn(api, 'quoteCart').mockResolvedValue({
+      ...referenceQuote,
+      sub_orders: [{ ...vendorA!, discount_total: 0 }, vendorB!],
+    })
+    storeReferenceCart()
+    renderApp('/review')
+
+    const section = await screen.findByRole('region', { name: 'Vendor A' })
+    expect(within(section).queryByText('Vendor discounts')).not.toBeInTheDocument()
+  })
 })
