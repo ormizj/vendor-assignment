@@ -2,6 +2,7 @@
 node_modules/
 npm-debug.log
 yarn-error.log
+*.local.*
 
 # Laravel 4 specific
 bootstrap/compiled.php
@@ -29,3 +30,34 @@ Homestead.json
 .env.production
 .phpactor.json
 auth.json
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.fleet/
+.zed/
+*.sublime-project
+*.sublime-workspace
+.phpstorm.meta.php
+_ide_helper.php
+_ide_helper_models.php
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+.DocumentRevisions-V100
+.TemporaryItems
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
