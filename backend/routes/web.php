@@ -1,7 +1,3 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-
-Route::get('/', function () {
-    return view('welcome');
-});
+// This app is a JSON API (see routes/api.php). The UI is the React SPA in ../frontend.
