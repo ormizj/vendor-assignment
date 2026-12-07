@@ -81,6 +81,30 @@ describe('the priced cart', () => {
     expect(screen.getByText('Subtotal').nextSibling).toHaveTextContent('$1.11')
   })
 
+  it('says the cart is being priced until the first quote arrives', async () => {
+    vi.spyOn(api, 'quoteCart').mockReturnValue(new Promise<Quote>(() => {}))
+    storeReferenceCart()
+    renderApp()
+
+    expect(await screen.findByText('Pricing your cart…')).toHaveAttribute('role', 'status')
+    expect(screen.queryByRole('link', { name: 'Review order' })).not.toBeInTheDocument()
+  })
+
+  it('keeps the last figures on screen, marked as updating, while a new quote loads', async () => {
+    vi.spyOn(api, 'quoteCart')
+      .mockResolvedValueOnce(referenceQuote)
+      .mockReturnValue(new Promise<Quote>(() => {}))
+    storeReferenceCart()
+    const { user } = renderApp()
+    await screen.findByRole('group', { name: 'Cart totals' })
+
+    await user.click(screen.getByRole('button', { name: 'Increase quantity of Notebook' }))
+
+    expect(await screen.findByText('Updating prices…')).toBeInTheDocument()
+    const summary = screen.getByRole('group', { name: 'Cart totals' })
+    expect(within(summary).getByText('Total').nextSibling).toHaveTextContent('$287.85')
+  })
+
   it('prices the cart again after a quantity change', async () => {
     const quoteCart = vi.spyOn(api, 'quoteCart').mockResolvedValue(referenceQuote)
     storeReferenceCart()
@@ -161,6 +185,59 @@ describe('the priced cart', () => {
     expect(cartLine('USB-C cable')).toHaveTextContent('Vendor A')
     expect(cartLine('Headphones')).toHaveTextContent('Vendor B')
     expect(cartLine('Notebook')).toHaveTextContent('Vendor A')
+  })
+
+  it('shows a discount from a rule it has never seen, by its label and amount', async () => {
+    // A rule added to config/discounts.php reaches the SPA as one more entry in `discounts`. The
+    // SPA shows its label and amount and never branches on `rule_key` (the Bonus, ASSESSMENTS.md
+    // D-48).
+    // These figures are made up for the test: the seeded API has no such rule.
+    const winterSale = {
+      rule_key: 'winter_sale',
+      label: 'Winter sale −3%',
+      scope: 'order',
+      amount: 45,
+    } as const
+    const quote: Quote = {
+      customer: { id: 2, name: 'Noah New' },
+      currency: 'USD',
+      subtotal: 1500,
+      discount_total: 45,
+      total: 1455,
+      discounts: [winterSale],
+      sub_orders: [
+        {
+          vendor: { id: 1, name: 'Vendor A' },
+          subtotal: 1500,
+          discount_total: 45,
+          total: 1455,
+          items: [
+            {
+              product: {
+                id: 2,
+                name: 'Notebook',
+                category: { slug: 'stationery', name: 'Stationery' },
+              },
+              quantity: 3,
+              unit_price: 500,
+              line_subtotal: 1500,
+              discount_total: 45,
+              line_total: 1455,
+              discounts: [winterSale],
+            },
+          ],
+        },
+      ],
+    }
+    vi.spyOn(api, 'quoteCart').mockResolvedValue(quote)
+    storeCart({ customer_id: 2, items: [{ product_id: 2, quantity: 3 }], checkout_key: null })
+    renderApp()
+
+    const summary = await screen.findByRole('group', { name: 'Cart totals' })
+    const notebook = cartLine('Notebook')
+    expect(within(notebook).getByText('Winter sale −3%').parentElement).toHaveTextContent('−$0.45')
+    expect(within(summary).getByText('Winter sale −3%').nextSibling).toHaveTextContent('−$0.45')
+    expect(within(summary).getByText('Total').nextSibling).toHaveTextContent('$14.55')
   })
 
   it('shows the quantity discount when it wins a line', async () => {

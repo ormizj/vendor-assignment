@@ -303,14 +303,26 @@ registration. The folder follows the test's needs; see `50-testing.md`.
 - the client: error mapping, the `Idempotency-Key` header, and unwrapping `data`
 - `formatMoney`
 - `useRequest`: stale responses and the debounce
-- the cart reducer and its saved copy
+- the cart reducer and its saved copy, including each check on a stored cart (D-45)
 - the product list
-- the live-priced cart, including a 422 next to the right line, and a deliberately inconsistent quote shown
-  unchanged to prove the UI never recalculates
-- the customer picker, and the routes (shop, not found)
+- the live-priced cart, including:
+  - "Pricing your cart…" before the first quote, and the last figures kept, marked "Updating prices…",
+    while the next one loads (D-44)
+  - a 422 next to the right line
+  - a deliberately inconsistent quote shown unchanged, to prove the UI never recalculates
+  - a discount from a rule the API doesn't have, shown by its label (D-48)
+  - line names taken from the quote when the catalogue fails to load
+- the customer picker, including a failed load with its retry and an empty list, and the routes (shop,
+  not found)
 - the review
-- the submit flow: disabled while pending, errors, a retry with the same key, and a success screen showing
-  the sub-orders
+- the submit flow:
+  - disabled while pending
+  - errors, and a retry with the same key
+  - a failure's message dropped once the customer changes, and not brought back by choosing the first
+    customer again (D-47)
+  - the customer picker locked while the order is pending
+  - a key that can't be made, reported like any other failure
+  - a success screen showing the sub-orders
 - the order page
 
 The full flow, including the vendor-notification log lines, is checked in a browser with the Playwright MCP
@@ -1857,3 +1869,12 @@ polling and no push.
 - **Why:** after a client-side navigation, a keyboard or screen-reader user would otherwise stay on the
   link they used, on a page that has changed underneath them. Moving focus to the new heading is the usual
   practice for single-page apps, and it is what a full page load does by itself.
+
+**A discount is shown by the server's `label` and `amount`.** The SPA never branches on `rule_key`, which
+it uses only as a React key, and it doesn't read `scope`.
+- **Why:** the brief has no frontend bonus, but this is where its Bonus shows in the SPA. The Bonus asks
+  for rules "resolved dynamically so additional discount rules can be added without significantly changing
+  the main logic". A rule added in `config/discounts.php` (D-05) appears on the cart line, in the totals,
+  on the review and on the order with no SPA change, because all four show discounts through the same
+  `DiscountList` and `Totals`. A cart test shows a rule the seeded API doesn't have, "Winter sale −3%",
+  from its label and amount alone.

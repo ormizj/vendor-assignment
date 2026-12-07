@@ -51,6 +51,14 @@ describe('cartStorage', () => {
     ],
     ['a customer id of 0', { ...cart, customer_id: 0 }],
     ['an empty checkout key', { ...cart, checkout_key: '' }],
+    ['a checkout key over 255 characters', { ...cart, checkout_key: 'k'.repeat(256) }],
+    [
+      'more than 500 lines',
+      {
+        ...cart,
+        items: Array.from({ length: 501 }, (_, index) => ({ product_id: index + 1, quantity: 1 })),
+      },
+    ],
   ])('rejects %s', (_, value) => {
     expect(parseCart(value)).toBeNull()
   })
