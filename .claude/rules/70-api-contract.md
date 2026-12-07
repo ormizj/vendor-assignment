@@ -30,6 +30,7 @@ The request body for both `/api/cart/quote` and `/api/orders`:
 - `POST /api/cart/quote` ignores the header, because it writes nothing.
 
 ## Conventions
+The reasoning is in ASSESSMENTS.md: D-02 for money, D-40 for the rest.
 - **Keys are snake_case.** The frontend's TypeScript types use the same keys, with no renaming layer.
 - **Money is integer cents,** plus `"currency": "USD"` on the order. Percentages are basis points.
 - Timestamps are ISO-8601 in UTC with a `Z` suffix, for example `2026-12-07T18:30:00Z`.

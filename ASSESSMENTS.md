@@ -67,6 +67,23 @@ most one more cent for each extra cent of price, so a cheaper line never ends up
 A vendor-specific rule, such as one vendor's own promotion, would break this. The resolver would then have to
 compare the offers after their discounts.
 
+**How the winning offer is read:**
+- **Pricing:** `PriceResolver` reads every offer for the cart's products in one `whereIn` query, sorted by the
+  `VendorOffer::cheapestFirst` scope. It keeps the first row for each product (`unique('product_id')`).
+- **The catalogue:** `Product::bestOffer` is a `hasOne` with the same scope. When Laravel eager-loads a
+  has-one, it matches the first related row to each product, so the catalogue keeps the same offer.
+
+One scope therefore defines "best" for the catalogue, the quote and the order (D-32, D-35).
+- *Rejected: a window function*, `ROW_NUMBER() OVER (PARTITION BY product_id ORDER BY price,
+  price_changed_at, vendor_id)`. SQL would return one row per product, but only as raw SQL that restates the
+  sort order outside the scope.
+- *Rejected: Eloquent's `ofMany`* (`['price' => 'min', 'price_changed_at' => 'min', …]`). It finds the
+  per-product minimum in SQL, but it defines the tie-break a second time, as aggregates, so the two
+  definitions could drift apart.
+- *Trade-off:* the query reads every offer for the requested products, not one per product. The seed data
+  has at most three offers per product. With thousands of vendors per product, the window function would
+  be worth the extra SQL.
+
 **Trade-offs:** The tie-break ignores factors like vendor rating, stock or shipping. Those are out of scope.
 
 ## D-04: Price snapshot on order items
@@ -78,6 +95,22 @@ not rewrite past orders or a vendor's sub-order.
 Names are snapshotted too (D-29).
 
 **Trade-offs:** Some data is duplicated by design.
+
+**Totals are stored at every level, too.** `orders` and `sub_orders` store `subtotal`, `discount_total` and
+`total`, as each item stores its line amounts. Nothing sums them from the items when they are read.
+- **Why:** an order and each vendor's sub-order are documents. A sub-order's `total` is the amount its vendor
+  is told about (D-08) and what a payout would be based on. Shopify's order stores `subtotal_price`,
+  `total_discounts` and `total_price`. Magento's `sales_order` stores `subtotal`, `discount_amount` and
+  `grand_total`.
+- **They can't disagree:**
+  - `QuotedSubOrder::fromLines` sums its lines, and `Quote::fromSubOrders` sums its sub-orders.
+  - `OrderPlacer` copies all three levels in one transaction.
+  - `PlaceOrderTest` checks the stored reference-cart totals at all three levels: 28785, then 11685 and
+    17100, then each line.
+- **Rejected:** summing on read. Every order response and every `NotifyVendorJob` would run a `SUM`, which
+  saves three columns per table and nothing else.
+- **Trade-off:** each amount is stored at three levels. Nothing edits a placed order, so the copies stay in
+  step.
 
 ## D-05: Discount engine with rules resolved through the container
 **Decision:** We define a `DiscountRuleInterface`. Each rule declares a `key()` and a `scope()` (`Line` or
@@ -202,6 +235,17 @@ guarantee as Laravel's queue, SQS and Stripe webhooks, and the side to err on fo
 integration would send the sub-order id as the receiver's idempotency key (Stripe's `Idempotency-Key`
 pattern).
 
+**Options considered for idempotency:**
+| Option | What it stops | Verdict |
+|---|---|---|
+| **A status check in `handle()` (chosen)** | Any run for a sub-order that is already `notified`. That covers a job the queue delivers again because the worker died after the status write but before the job was deleted, and a manual `queue:retry` | The flag is on the row the job reports on, so the two can't disagree (D-23) |
+| `ShouldBeUnique` | A second *dispatch* of the job while the first still exists, using a cache lock | `OrderPlacer` already dispatches once per sub-order. The lock doesn't stop the queued job itself from running twice when it is delivered again |
+| `WithoutOverlapping` middleware | Two copies *running at the same time* | The same gap: it doesn't stop a run that comes after a successful one |
+| No check | Nothing | A job delivered again notifies the vendor twice |
+
+This is the standard answer to at-least-once delivery. Amazon SQS's developer guide, for example, tells
+consumers of its standard queues to be idempotent, because a message can arrive more than once.
+
 **When the retries run out:** after the third failure, Laravel moves the job to `failed_jobs` and the
 sub-order stays `pending`. That status is the honest record: the vendor was not notified. An operator can
 list the failures with `php artisan queue:failed` and rerun them with `php artisan queue:retry`, and the
@@ -313,9 +357,10 @@ is why the builders are reserved for well-scoped tasks.
   were removed too.
 
 **Kept from the skeleton:** the `users`, `password_reset_tokens` and `sessions` tables, the `User` model and
-the `/up` health route. Also kept, unused: the `inspire` console command, the dev packages `laravel/pail`,
-`laravel/pao`, `laravel/tinker` and `pestphp/pest-plugin-drift`, the `name` and `description` in
-`composer.json`, and its `setup`, `dev` and `test` scripts. `composer setup` doesn't seed the database, so the
+the `/up` health route. Also kept, unused by the app: the `inspire` console command, `laravel/tinker` (a
+production dependency in the skeleton), the dev packages `laravel/pail` and `pestphp/pest-plugin-drift`, the
+`name` and `description` in `composer.json`, and its `setup`, `dev` and `test` scripts. The dev package `laravel/pao` is kept and used: when an AI agent
+runs Pest, Pint or PHPStan, it prints a compact JSON summary instead of the full console output. `composer setup` doesn't seed the database, so the
 README's steps are the supported setup. They are framework defaults that nothing in the domain calls. `customers` is its own
 table, because there is no authentication (D-07). Removing the auth scaffolding would touch framework config
 for no gain in a project without login.
@@ -1319,8 +1364,74 @@ defaults.
 - **What debug mode adds:** any error the framework renders gets `exception`, `file`, `line` and `trace`
   keys. That covers a 500, and a 404 for an unknown route such as `/api/nope` or `/api/orders/abc`.
 - **What it doesn't change:** the bodies the app builds itself are the same in both modes. A 422 is
-  `{message, errors}`, and an unknown order id is `{"message": "Order not found."}` (D-36).
+  `{message, errors}`, and an unknown order id is `{"message": "Order not found."}` (D-27).
 - **In production:** `APP_DEBUG=false` reduces a 500 to `{"message": "Server Error"}`, and a route 404 to
   its message alone. That is what `70-api-contract.md` means by "never leaks a stack trace (`APP_DEBUG=false`
   outside local)".
 
+**Response conventions follow Laravel's defaults and the large public APIs.** These are the conventions
+listed in `70-api-contract.md`:
+- **Keys are snake_case** (`discount_total`, `sub_orders`), and the SPA's TypeScript types use the same
+  keys, with no renaming layer.
+  - **Why:** Eloquent attributes and API Resources are snake_case. Stripe's and GitHub's APIs use snake_case
+    too. A camelCase mapping in the SPA would be one more place for the shapes to drift apart (D-33).
+  - **Rejected:** camelCase in the JSON, as Google's JSON style guide recommends. Every Resource would have
+    to rename every key.
+- **Every resource response is wrapped in `data`.** This is the `JsonResource` default, and JSON:API also
+  puts its payload under a top-level `data`. Errors keep Laravel's unwrapped `{message, errors}`.
+  - **Why:** the default leaves room for `meta` and `links` (pagination, D-32) next to `data` without
+    breaking clients.
+  - **Trade-off:** the SPA reads `response.data` one level down.
+- **Timestamps are ISO-8601 in UTC with a `Z` suffix**, for example `"placed_at": "2026-12-07T18:30:00Z"`.
+  `OrderResource` uses `toIso8601ZuluString()`, and the app's timezone is UTC.
+  - **Why:** RFC 3339 is the internet profile of ISO-8601. GitHub's API writes times this way. JavaScript's
+    `Date` parses it directly, and the value reads plainly in `curl` output.
+  - **Rejected:** Unix seconds, as Stripe sends them. They are compact, but unreadable in raw JSON.
+- **There's no version in the path:** the routes are `/api/orders`, not `/api/v1/orders`.
+  - **Why:** the only client is the SPA in the same repository, and any contract change updates both sides in
+    one commit (the change discipline in `70-api-contract.md`). Stripe and GitHub version by header
+    (`Stripe-Version`, `X-GitHub-Api-Version`) rather than by path.
+  - **Adding it later:** a `v1` prefix on the route group. The Vite proxy forwards all of `/api` (D-30), so
+    it wouldn't change.
+
+## D-41: The cart lives in the client and is sent whole with each request
+**Decision:** The API keeps no cart: no `carts` table, no cart id and no session. The SPA holds the cart in
+its own state, a reducer with context (`60-react.md`). It sends the whole cart, `customer_id` and every line,
+with each `POST /api/cart/quote` and `POST /api/orders`. Both are `POST`s because they carry that body, even
+though the quote writes nothing (D-09).
+
+**Context:** Backend 1 says "accept a cart input". It doesn't say whether the server stores the cart
+between requests, as many storefronts do, or receives it complete.
+
+**Worked example** (the reference cart: 3 products, then review, then submit):
+| | Cart sent whole (chosen) | Cart stored on the server |
+|---|---|---|
+| Requests while shopping | none: adding to the cart and changing quantities happen in the SPA | one per change: the first add creates the cart, then 2 more adds, and one more for every quantity change |
+| Requests to review and submit | 2: the quote and the order | 2: the quote and the order, each naming the cart id |
+| Total for this cart | **2** | at least 5 |
+| Server state before the order | none | `carts` and `cart_lines` tables, plus an anonymous cart token (there is no login, D-07), its expiry and cleanup |
+
+**Real-world precedent:**
+- **Sent whole:** Stripe Checkout Sessions and Stripe's invoice previews (`invoices/create_preview`) take
+  every line item in one request. Shopify's Admin API `draftOrderCalculate` prices a complete set of line
+  items without saving anything, which is what our quote does.
+- **Stored on the server:** Shopify's Storefront Cart API (`cartCreate`, `cartLinesAdd`) and commercetools
+  Carts keep a cart on the server. That makes cross-device carts, abandoned-cart recovery and stock
+  reservation possible. None of those is in the brief.
+
+**Why:**
+- The brief's flow (browse, add to cart, review, submit) needs the server only to review and to submit. The
+  quote prices any cart it is given, so the server stays the only source of prices (D-09) without storing
+  anything first.
+- A stored cart needs an owner. Without authentication (D-07) that means an anonymous token, expiry and
+  cleanup, none of which traces to `ASSIGNMENT.md` (`00-mission.md`).
+- Every check sees the complete cart in one request: the line cap (D-34), the duplicate check (D-14), the
+  subtotal cap (D-28) and the Idempotency-Key fingerprint (D-38).
+
+**Trade-offs:**
+- Reloading the page loses the cart, and a cart can't move between devices. Keeping it in `localStorage`
+  would fix a reload, and that is a frontend choice.
+- There is no abandoned-cart data and no stock reservation. Both are out of scope.
+- Each quote sends the whole cart again: at most 500 lines, about 15 KB (D-34).
+- **Upgrade path:** cart endpoints that store the lines and pass them to the same `CartInput`. The pipeline
+  doesn't change.

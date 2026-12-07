@@ -35,7 +35,7 @@ return new class extends Migration
             $table->foreignId('vendor_id')->index()->constrained();
             $table->unsignedBigInteger('price'); // cents
             // When the offer last changed its price: the earlier one wins a price tie (ASSESSMENTS.md D-35).
-            // VendorOfferObserver stamps it on every Eloquent save; the default covers a raw insert.
+            // VendorOfferObserver stamps it when an Eloquent save changes the price; the default covers a raw insert.
             $table->timestamp('price_changed_at')->useCurrent();
             $table->unique(['product_id', 'vendor_id']);
             $table->index(['product_id', 'price', 'price_changed_at']); // lowest-price lookup, in tie-break order

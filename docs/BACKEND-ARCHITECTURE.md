@@ -17,7 +17,7 @@ blueprint the code follows. When the code changes, update this document in the s
 
 | Assignment item | Where it lives | Proved by |
 |---|---|---|
-| Backend 1: accept a cart input | `CartRequest` → `CartInput` DTO; `POST /api/cart/quote`, `POST /api/orders` | `CartValidationTest` |
+| Backend 1: accept a cart input | The whole cart in each request body, with no server-side cart (D-41): `CartRequest` → `CartInput` DTO; `POST /api/cart/quote`, `POST /api/orders` | `CartValidationTest` |
 | Backend 2 / Task 1: lowest price per product | `PriceResolver`, using the `VendorOffer::cheapestFirst` scope (a tie goes to the offer that reached that price first, D-35) | `PriceResolverTest` (one offer query, lowest price, tie-break); `VendorOfferPriceTimeTest` (the price clock); `PlaceOrderTest` › lowest price, tie-break |
 | Backend 3 / Task 4 (bonus): apply discount rules dynamically | `DiscountEngine` with the tagged `DiscountRuleInterface` rules (D-05, D-06) | `DiscountEngineTest`, the rule tests, the reference cart |
 | Bonus: quantity-based thresholds | `QuantityThresholdDiscountRule` | `QuantityThresholdDiscountRuleTest` (9 / 10 / 11 units) |
@@ -184,6 +184,7 @@ backend/app/
 ├── Jobs/NotifyVendorJob.php
 ├── Models/                 Vendor, Category, Product, VendorOffer, Customer, Order, SubOrder,
 │                           OrderItem, OrderItemDiscount (relations, casts, scopes, accessors only)
+├── Observers/VendorOfferObserver.php  restarts price_changed_at when a price changes (D-35)
 └── Providers/              AppServiceProvider, DiscountServiceProvider
 backend/config/discounts.php
 ```
