@@ -18,7 +18,7 @@ The request body for both `/api/cart/quote` and `/api/orders`:
 ## Conventions
 - **Keys are snake_case.** The frontend's TypeScript types use the same keys, with no renaming layer.
 - **Money is integer cents,** plus `"currency": "USD"` on the order. Percentages are basis points.
-- Timestamps are in ISO-8601 format.
+- Timestamps are ISO-8601 in UTC with a `Z` suffix, for example `2026-12-07T18:30:00Z`.
 - Responses always come from API Resources, wrapped in `data` (Laravel's default).
 - **Errors** use Laravel's standard shape, `{ "message": "...", "errors": { "items.0.quantity": ["..."] } }`.
   The status codes are:

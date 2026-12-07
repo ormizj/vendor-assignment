@@ -70,8 +70,8 @@ A notified sub-order shows `"status": "notified"` in `GET /api/orders/{id}`. Run
 
 ### Discount policy
 The two-stage model used by Shopify and Magento:
-1. **Line discounts compete:** a quantity discount (10 or more units, 5%) and a category discount
-   (Electronics, 10%). The larger one applies to the line; they never stack.
+1. **Line discounts compete:** a quantity discount (10 or more units of the same product, 5%) and a
+   category discount (Electronics, 10%). The larger one applies to the line; they never stack.
 2. **Order discounts compete** on the subtotal after line discounts. The larger one applies; today that is
    the loyalty discount (5% for customers with 3 or more prior orders). It is split across the lines,
    and so across the vendor sub-orders, in proportion to their value, and always adds up to the exact
@@ -85,6 +85,8 @@ are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
 - D-19 and D-22: ties
 - D-24: rounding
 - D-25: capping and 0¢ discounts
+- D-31: what a quantity threshold counts
+- D-21, D-28 and D-34: the limits on a cart (9999 units per line, a $999,999.99 subtotal, 500 lines)
 
 ### Tests and quality checks
 ```sh

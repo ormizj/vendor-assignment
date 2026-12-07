@@ -173,6 +173,12 @@ guarantee as Laravel's queue, SQS and Stripe webhooks, and the side to err on fo
 integration would send the sub-order id as the receiver's idempotency key (Stripe's `Idempotency-Key`
 pattern).
 
+**When the retries run out:** after the third failure, Laravel moves the job to `failed_jobs` and the
+sub-order stays `pending`. That status is the honest record: the vendor was not notified. An operator can
+list the failures with `php artisan queue:failed` and rerun them with `php artisan queue:retry`, and the
+idempotency check makes a retry safe. The job has no `failed()` hook, because a simulated notification has
+no one to alert.
+
 **Trade-offs:** The reviewer has to run `php artisan queue:work` to see the log lines. The README says so. A
 crash at exactly the wrong moment can log one notification twice.
 
@@ -424,7 +430,10 @@ the amount is the same either way.
   - `PlaceOrder`: `QuoteCart` → persist → eager-load
 - **One service per pipeline step** (`app/Services`): `PriceResolver`, `VendorGrouper` and `OrderPlacer`.
   The discount step is `DiscountEngine` in `app/Discounts`.
-- **Each controller calls exactly one action.**
+- **Each controller that runs the pipeline calls exactly one action.** A read-only endpoint with nothing to
+  orchestrate (the product list, the customer list, one order by id) calls one named model scope that holds
+  its eager loads instead (`forCatalogue`, `forPicker`, `withDetails`), as `20-laravel.md` allows. An action
+  that only forwarded a query would be a layer with no job.
 - **Vendor grouping** is `VendorGrouper::group(list<QuotedLine>): list<QuotedSubOrder>`, sorted by vendor
   id. The DTOs' named constructors sum the totals.
 
@@ -702,6 +711,11 @@ vendor rename rewrites every past sub-order.
 now load fewer relations (no `vendor`, `product` or `category`), and `NotifyVendorJob` logs the snapshot
 vendor name.
 
+**Not snapshotted: the customer.** `customer.name` on an order is read live through `customer_id`. The
+customer is who placed the order, not part of what was sold, and Shopify's `order.customer` is likewise a
+reference to the live customer record. (Shopify does snapshot the billing and shipping addresses; this
+assignment has none.) Renaming a customer therefore shows the new name on their past orders.
+
 ## D-30: The SPA reaches the API through the Vite dev proxy, not CORS
 **Decision:** `frontend/vite.config.ts` proxies `/api` to `http://localhost:8000`. `api/client.ts` calls
 relative paths such as `/api/cart/quote`, so there is no API base-URL variable. The backend keeps
@@ -723,9 +737,13 @@ configured and the README never mentioned it. It worked only because of the fram
 case: developing against an API on another port as if it were the same origin. In production, serving the
 SPA and `/api` from one origin through a reverse proxy is the common setup.
 
-**Rejected:** relying on the permissive default, which works but leaves every site free to call the API
-cross-origin; and a strict `cors.php`, which is one more file and env variable for no gain while the
-browser never crosses origins.
+**Rejected:** making CORS the mechanism, with `VITE_API_URL` and cross-origin calls from the SPA; and a strict
+`cors.php`, which is one more file and env variable for no gain while the SPA never crosses origins.
+
+**Note:** Laravel's default CORS settings still apply (`api/*`, any origin, no credentials), so another site
+*can* call this API from a browser. Nothing depends on that, and it exposes nothing extra: the API has no
+authentication or cookies, and `curl` can call it anyway. A deployment with authentication would publish a
+strict `cors.php` listing its own origin.
 
 **Trade-offs:** The frontend only works through the Vite dev server or a proxy in front of it. Opening the
 built `dist/` from the file system would not reach the API. `curl` and other tools call `:8000` directly, as
@@ -816,6 +834,8 @@ non-breaking change to the contract, and pagination is a `paginate()` call in `P
   items (`70-api-contract.md`). A placed order adds `id`, `placed_at`, `sub_orders[].id` and
   `sub_orders[].status`. A quote **leaves those keys out**; it doesn't send them as `null`. In
   TypeScript, `Order extends Quote`.
+- `GET /api/orders/{id}` returns the same shape as the `201` from `POST /api/orders`, so the order screen
+  (Frontend 6) still works after a reload or from a shared link, not only straight after submitting.
 - Both carry a top-level `discounts[]`: the applied discounts grouped by `rule_key` and `label`, with the
   amounts summed on the server, in the order each first appears (sub-orders by vendor id, then each line's
   discounts in cart order).

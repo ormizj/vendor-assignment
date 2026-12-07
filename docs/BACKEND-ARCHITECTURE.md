@@ -79,8 +79,8 @@ sequenceDiagram
 `POST /api/cart/quote` goes through `CartQuoteController`, which calls `QuoteCart` directly (steps 3–13)
 and returns `200` with a `QuoteResource`. It never reaches `OrderPlacer`.
 
-**Each step is a class with one public method**, injected through the container. Each controller calls
-exactly one action (D-20):
+**Each step is a class with one public method**, injected through the container. Each cart controller calls
+exactly one action; the read-only endpoints each call one named model scope instead (D-20):
 
 ```
 CartRequest ──► CartInput
@@ -292,11 +292,14 @@ trusts numbers from the client or from an earlier quote.
 - `public int $tries = 3; public array $backoff = [10, 60];`
 - `handle()`:
   1. Reload the sub-order. If its status is already `Notified`, return. This makes the job idempotent.
-  2. Load the item count (`withCount('items')`). The vendor name is the sub-order's snapshot.
+  2. Load the item count (`withCount('items')`): the number of order items, one per product, not the units.
+     The vendor name is the sub-order's snapshot.
   3. Call `Log::info('Vendor notified of sub-order', [order_id, sub_order_id, vendor_id, vendor_name,
      item_count, total])`. This goes to the default `stack` channel, so it lands in
      `storage/logs/laravel.log`.
   4. Set `status = Notified`. The sub-order's `updated_at` records when.
+- After the third failure the job goes to `failed_jobs` and the sub-order stays `pending`;
+  `php artisan queue:retry` reruns it safely (D-08).
 - This is **at-least-once** delivery. If the worker dies between steps 3 and 4, a retry can log twice. For a
   log-based notification that is the right side to err on; a real integration would pass the sub-order id
   as an idempotency key.
