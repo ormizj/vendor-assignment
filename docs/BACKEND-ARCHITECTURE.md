@@ -144,7 +144,9 @@ Every model has a factory. The seeders build the demo catalogue:
 
 The seeded orders are created with factories, not through `OrderPlacer`, so seeding dispatches no jobs. The
 `Order` factory creates its sub-order and item too, so the rule that every order has at least one sub-order
-holds for the seeded orders as well.
+holds for the seeded orders as well. It builds them with `has()`, so the seeder's `recycle()` reaches the
+seeded vendors and products. A `SubOrder` created on its own gets a bare parent (`withoutSubOrders()`), so it
+is that order's only sub-order.
 
 ---
 
@@ -501,6 +503,7 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Unit/Orders/VendorGrouperTest.php` | one group per vendor, sorted by vendor id, each with exactly its own lines; the totals add up |
 | `tests/Feature/Discounts/LoyaltyCustomerDiscountRuleTest.php` | applies for a loyal customer and not otherwise; amount and label (reads the `is_loyal` accessor, so it needs the app) |
 | `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 2 orders and true at 3 |
+| `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order |
 | `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API (§6.3) |
 | `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100) |
 | `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset |
