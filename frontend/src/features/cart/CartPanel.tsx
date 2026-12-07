@@ -53,8 +53,10 @@ export function CartPanel({ products }: { products: Product[] | undefined }) {
           <ul className={isUpdating ? 'cart-lines is-updating' : 'cart-lines'}>
             {cart.items.map((line, index) => {
               const product = products?.find((candidate) => candidate.id === line.product_id)
-              const name = product?.name ?? `Product #${line.product_id}`
               const priced = quoted.get(line.product_id)
+              // The quote names the product too, for when the catalogue failed to load.
+              const name =
+                product?.name ?? priced?.item.product.name ?? `Product #${line.product_id}`
               const lineErrors = errorsForLine(quote.error, index)
 
               return (

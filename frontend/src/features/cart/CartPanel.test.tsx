@@ -149,6 +149,20 @@ describe('the priced cart', () => {
     expect(await screen.findByText('Total')).toBeInTheDocument()
   })
 
+  it("names each line from the quote when the products couldn't be loaded", async () => {
+    vi.spyOn(api, 'getProducts').mockRejectedValue(
+      new ApiError(500, 'The server had a problem. Please try again.'),
+    )
+    vi.spyOn(api, 'quoteCart').mockResolvedValue(referenceQuote)
+    storeReferenceCart()
+    renderApp()
+
+    await screen.findByText('Total')
+    expect(cartLine('USB-C cable')).toHaveTextContent('Vendor A')
+    expect(cartLine('Headphones')).toHaveTextContent('Vendor B')
+    expect(cartLine('Notebook')).toHaveTextContent('Vendor A')
+  })
+
   it('shows the quantity discount when it wins a line', async () => {
     vi.spyOn(api, 'quoteCart').mockResolvedValue(bulkPensQuote)
     storeCart({ customer_id: 2, items: [{ product_id: 5, quantity: 10 }], checkout_key: null })
