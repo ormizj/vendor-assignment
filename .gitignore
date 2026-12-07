@@ -3,6 +3,7 @@ node_modules/
 npm-debug.log
 yarn-error.log
 *.local.*
+*.local
 
 # Laravel 4 specific
 bootstrap/compiled.php
@@ -64,3 +65,6 @@ Icon?
 Network Trash Folder
 Temporary Items
 .apdisk
+
+# Point-in-time agent working notes; not part of the submission
+.claude/handoffs/
