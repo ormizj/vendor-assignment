@@ -23,7 +23,7 @@ class CartRequest extends FormRequest
             'items' => ['required', 'array', 'min:1'],
             // bail: each bad product id gets exactly one message. A repeated id is rejected, not merged (D-14).
             'items.*.product_id' => ['bail', 'required', 'integer', 'distinct', 'exists:products,id', new HasAvailableOffer],
-            // An input-sanity limit (D-21). Integer overflow is ruled out by the order subtotal cap (D-28).
+            // An input-sanity limit (D-21). The order subtotal cap keeps the discount maths inside 64-bit integers (D-28).
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:9999'],
         ];
     }

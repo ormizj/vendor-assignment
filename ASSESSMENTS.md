@@ -153,8 +153,9 @@ one accessor keeps the rule simple, and means a future change (to spend, a tier,
 only the accessor. Neither the rule nor the engine has to change. Authentication is out of scope, so a
 customer picker stands in for "the logged-in customer".
 
-**Trade-offs:** Anyone can choose any customer in the demo. That is acceptable without authentication. The
-order count is loaded with `withCount` to avoid N+1 queries.
+**Trade-offs:** Anyone can choose any customer in the demo, and for the same reason anyone can read any
+order by its id (`GET /api/orders/{id}`). That is acceptable without authentication. The order count is
+loaded with `withCount` to avoid N+1 queries.
 
 ## D-08: Vendor notification jobs dispatched after commit
 **Decision:** We dispatch one `NotifyVendorJob` per sub-order, after the order transaction commits. The job
@@ -283,7 +284,7 @@ that the domain never uses.
 appears more than once, using Laravel's `distinct` validation rule. They don't merge the lines.
 
 **Context:** `20-laravel.md` requires us to either combine duplicates or reject them, and to document
-which. The answer changes discounts, because quantity thresholds apply per line.
+which. The answer changes discounts, because quantity thresholds apply per line (D-31).
 
 **Worked example** (the quantity rule gives 5% at 10 or more units):
 `items: [{product_id: 3, quantity: 6}, {product_id: 3, quantity: 5}]`
@@ -669,7 +670,9 @@ set similar per-transaction limits. An order that a processor could never charge
 - *Correcting the docs only*: it leaves a reachable 500.
 
 **Trade-offs:** A genuine order above $999,999.99 has to be split, as it would at Stripe. The message names
-the subtotal, because the cap applies before discounts.
+the subtotal, because the cap applies before discounts. The cap bounds the discount maths, not the pricing
+step itself: `unit price × quantity` is computed before the cap is checked, so it relies on catalogue
+prices below about $9.2 trillion per unit (`PHP_INT_MAX` ÷ 9999 cents). No endpoint writes offers.
 
 ## D-29: Product, category and vendor names are snapshotted on the order
 **Decision:** `order_items` stores `product_name`, `category_slug` and `category_name`, and `sub_orders`
@@ -727,4 +730,129 @@ browser never crosses origins.
 **Trade-offs:** The frontend only works through the Vite dev server or a proxy in front of it. Opening the
 built `dist/` from the file system would not reach the API. `curl` and other tools call `:8000` directly, as
 in the README.
+
+## D-31: A quantity threshold counts one line's units, and the highest tier met applies
+**Decision:** `QuantityThresholdDiscountRule` looks only at the quantity on one cart line, which is one
+product from its cheapest vendor. `config('discounts.quantity.tiers')` maps a minimum quantity to basis
+points (today `[10 => 500]`). The highest tier the line reaches sets one percentage for the whole line
+subtotal. Units of different products are never added together, and the tiers are not graduated. The result
+then competes with the category rule like any line rule (D-06).
+
+**Context:** The assignment asks for discounts based on "quantity-based thresholds" and says nothing more.
+That leaves three questions: the quantity of what (one line, or the whole cart), how several thresholds
+combine, and what a threshold gives (a percentage, or a new unit price).
+
+**Worked example** (seed prices: Notebook 500¢ and Ballpoint pens 400¢, both Stationery; 10 or more units
+get 5%):
+| Policy | 6 × Notebook + 5 × Pens: 11 units, 5000¢ | Total |
+|---|---|---|
+| **Per line (chosen)** | neither line reaches 10 units | **5000** |
+| Per cart | 11 units ≥ 10, so 5% of 5000 | 4750 |
+
+With two tiers (10 or more units 5%, 50 or more 10%) on one line of 60 units at 1000¢ (60000¢):
+| Policy | Discount | Total |
+|---|---|---|
+| **Highest tier met (chosen)** | 10% of 60000 = 6000 | **54000** |
+| Graduated, like tax brackets | units 10–49 at 5% (2000) + units 50–60 at 10% (1100) = 3100 | 56900 |
+
+**Real-world precedent:**
+- **Adobe Commerce / Magento tier prices** are set per product. The highest tier the item's quantity
+  reaches applies: in the documentation's example, 5 to 9 units get the quantity-5 price and the quantity-10
+  price takes over from the 10th unit. A tier can be a fixed unit price or a percentage off.
+- **Shopify B2B volume pricing** sets price breaks per variant, and quantities don't pool. To get a hat's
+  20-unit price, a buyer needs 20 blue hats, not a mix of blue and grey.
+- **Stripe Billing** names both ways of reading tiers: `tiers_mode=volume` prices every unit at the tier the
+  total quantity reaches (our choice), and `graduated` prices each unit at the tier it falls in.
+
+**Why:**
+- Per line is how both commerce platforms model volume pricing, and it fits D-14: a product appears on one
+  line, so a line's quantity is "how many of this product". A cart-wide count would reward unrelated goods:
+  9 notebooks and 1 cable would earn a bulk discount.
+- Highest tier met gives one percentage per line, which one label explains ("10+ units −5%").
+- A percentage, rather than a replacement unit price, works whichever vendor wins the line, and lets the
+  quantity rule compete with the category rule on the same terms.
+
+**Trade-offs:** A customer who buys 6 notebooks and 5 pens gets no bulk discount. A cart-wide quantity rule
+would be one `Order`-scope rule plus the cart's lines in `DiscountContext` (a new field, D-16), with no
+change to the engine's policy. A graduated scheme would change only this rule.
+
+## D-32: The catalogue shows each product's winning offer, not every offer
+**Decision:** `GET /api/products` returns each product with `best_offer: {vendor {id, name}, unit_price}`,
+read from the same `VendorOffer::cheapestFirst` scope that `PriceResolver` uses (D-03). The catalogue
+price is therefore the price an order is charged. The other vendors' offers are not listed. A product with
+no offers is listed with `best_offer: null`, and the SPA can't add it to the cart. The list is not
+paginated.
+
+**Context:** A product can have offers from several vendors. Frontend requirement 3 asks the SPA to
+"display the selected vendor/price". The API could send the selected offer, or all of them.
+
+**Worked example** (seed data):
+| Product | Offers | `best_offer` |
+|---|---|---|
+| Headphones | A 10500, B 10000 | Vendor B, 10000 |
+| Notebook | A 500, C 500 | Vendor A, 500 (a tie: the lowest vendor id) |
+| Wall clock | none | `null` |
+
+**Real-world precedent:** Amazon's product page features one offer, the Featured Offer (formerly the Buy
+Box). Offers that don't win go in a separate "Other sellers on Amazon" box.
+
+**Why:**
+- The selected offer is what the brief asks the UI to show. It comes from the same scope as the order, so
+  the two can't disagree.
+- Sending every offer invites the client to pick the cheapest one itself, which is exactly the
+  calculation that has to stay on the server (`00-mission.md`, D-09).
+- Listing a product that has no offers, with `null`, keeps the 422 path ("The product has no available
+  offer.") visible in the demo instead of hiding the product.
+
+**Rejected:** `offers[]` with an `is_best` flag; hiding products that have no offers; paginating a catalogue
+of eight products.
+
+**Trade-offs:** The customer can't compare vendors in the UI. Adding `offers[]` later is an additive,
+non-breaking change to the contract, and pagination is a `paginate()` call in `ProductController`.
+
+## D-33: The quote and the order share one shape, and the server sends the discount summary
+**Decision:**
+- A quote and a placed order use the same keys for the totals, the discounts, the sub-orders and the
+  items (`70-api-contract.md`). A placed order adds `id`, `placed_at`, `sub_orders[].id` and
+  `sub_orders[].status`. A quote **leaves those keys out**; it doesn't send them as `null`. In
+  TypeScript, `Order extends Quote`.
+- Both carry a top-level `discounts[]`: the applied discounts grouped by `rule_key` and `label`, with the
+  amounts summed on the server, in the order each first appears (sub-orders by vendor id, then cart order).
+  The quote builds it from the engine's results and the order from the stored item discounts, with the
+  same `DiscountSummary` class.
+
+**Context:** The review screen shows a quote and the confirmation screen shows the order (D-09). Both also
+need a short list of what the customer saved, and the frontend never does arithmetic on money
+(`00-mission.md`).
+
+**Worked example** (the reference cart):
+| Summary row | From the items | Amount |
+|---|---|---|
+| `category`, "Electronics −10%" | 1200 (USB-C) + 2000 (Headphones) | 3200 |
+| `loyalty`, "Loyal customer −5%" | 540 + 75 + 900 | 1515 |
+
+Grouping by label as well as by rule key keeps two categories, say "Electronics −10%" and "Books −7.5%",
+as separate rows.
+
+**Real-world precedent:**
+- A Shopify order lists `discount_applications` at the order level, and each line item's
+  `discount_allocations` records its share of one of them. Our summary and per-item discounts are the
+  same two levels.
+- Stripe's invoice previews have the full invoice shape. The legacy upcoming-invoice endpoint returned one
+  with no `id`, because nothing had been created. Its replacement, `create_preview`, gives the preview an
+  `upcoming_in…` id because Stripe stores it for 72 hours. Our quote stores nothing, so it has no id to
+  give.
+
+**Why:** One shape means one set of components for both screens, and a parity test can compare a quote
+with the order placed from the same cart, key for key (`QuoteCartTest`). Leaving keys out, rather than
+sending `null`, makes the type say exactly what each response has: a quote never has an id, so no client
+code has to check for one.
+
+**Rejected:**
+- A separate quote shape: two sets of components that could drift apart.
+- `null` for the order-only keys: every client would have to handle a null id that can never be set.
+- A summary summed on the client: arithmetic on money in the frontend.
+
+**Trade-offs:** The summary repeats what the items already say. That is deliberate, as in Shopify's two
+levels, and the server derives both from the same discounts.
 

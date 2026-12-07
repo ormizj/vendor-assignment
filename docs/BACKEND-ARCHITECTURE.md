@@ -209,7 +209,8 @@ with typed DTOs, never with the request array.
   (`orderBy('price')->orderBy('vendor_id')`). The first offer per product is the best one, so the
   tie-break (D-03) is part of the SQL and covered by a test.
 - `GET /api/products` uses the same scope, through the `Product::bestOffer` has-one (eager-loading keeps the
-  first, cheapest row per product), so the price shown in the catalogue is the price the order uses.
+  first, cheapest row per product), so the price shown in the catalogue is the price the order uses. The
+  catalogue shows only that winning offer, not every vendor's (D-32).
 - Output: one `PricedLine` per cart line, in cart order:
   ```
   PricedLine { productId, productName, categorySlug, categoryName,
@@ -342,6 +343,9 @@ Rules are **pure**: they make no database writes, have no side effects and do no
 | `CategoryDiscountRule` | `Line` | `line.categorySlug` is in the map | `Money::percentOf(base, bp)` | `discounts.category` |
 | `LoyaltyCustomerDiscountRule` | `Order` | `$context->customer->is_loyal` | `Money::percentOf(base, bp)` | `discounts.loyalty.basis_points` |
 
+The quantity rule counts **one line's units**, never units of different products added together, and the
+highest tier met sets one percentage for the whole line (D-31).
+
 The loyalty rule **never decides who is loyal**. It only reads the accessor. What "loyal" means
 (currently 3 or more prior orders) lives in `Customer::is_loyal` (D-07, D-18).
 
@@ -431,9 +435,9 @@ The contract file is the **record of the response keys**. The sample below illus
 
 **The quote and the order share one shape**, so the frontend renders the review screen and the order screen
 with the same components. Keys that need persisted rows appear **only on a placed order** and are left out
-of a quote: `id`, `placed_at`, `sub_orders[].id` and `sub_orders[].status`. Stripe's
-upcoming-invoice preview does the same: it has the invoice's shape, without an `id`. On the frontend,
-`Order extends Quote`.
+of a quote: `id`, `placed_at`, `sub_orders[].id` and `sub_orders[].status`. Stripe's legacy
+upcoming-invoice preview did the same: it had the invoice's shape, without an `id` (its replacement stores
+the preview and gives it one; our quote stores nothing). On the frontend, `Order extends Quote` (D-33).
 
 ```json
 {
@@ -485,9 +489,10 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
   so the applied `discounts` are the record of what happened. `GET /api/customers` returns `is_loyal` and
   `orders_count` for the picker.
 - `GET /api/products` returns each product with its category and `best_offer: { vendor, unit_price }`, from
-  the same `cheapestFirst` scope. A product with no offers has `best_offer: null`, and the SPA can't add it.
+  the same `cheapestFirst` scope. A product with no offers has `best_offer: null`, and the SPA can't add it
+  (D-32).
 - The order's `discounts` summary is grouped from the eager-loaded item discounts, by `rule_key` and
-  `label`. The frontend never adds money up itself.
+  `label`. The frontend never adds money up itself (D-33).
 
 ---
 
