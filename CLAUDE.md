@@ -55,7 +55,7 @@ The reasoning behind each decision is in `ASSESSMENTS.md`.
 
 PHP 8.4 and Composer come from php.new (`~/.config/herd-lite/bin`); add that directory to `PATH` if a
 shell can't find `php`. The backend is implemented (Laravel 13, Pest, SQLite). The frontend is a Vite 8,
-React 19 and TypeScript app tested with Vitest; it needs Node 22.22.2+ or 24.15+ (D-42). Keep this table
+React 19 and TypeScript app tested with Vitest; it needs Node 22.22.2+, 24.15+ or 26+ (D-42). Keep this table
 and `README.md` in step with the real scripts.
 
 ## Agents

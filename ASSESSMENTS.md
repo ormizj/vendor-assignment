@@ -288,7 +288,8 @@ disagree, and the order a customer sees would differ from the one they're charge
 ## D-10: Pest, and what the tests cover
 **Decision:** Backend tests use Pest, with feature tests for the order endpoint and unit tests for the
 rules, the engine, the loyalty accessor and the job. Frontend tests (Vitest and React Testing Library) cover
-the cart reducer and the submit flow.
+at least the cart reducer and the submit flow, as `50-testing.md` requires; the full list is under
+"Frontend, as built" below.
 
 **Why:** Pest is Laravel's default and reads well for reviewers. The required coverage maps one-to-one to the
 bonus list: vendor grouping, lowest price, discounts and job dispatching.
@@ -306,6 +307,7 @@ registration. The folder follows the test's needs; see `50-testing.md`.
 - the product list
 - the live-priced cart, including a 422 next to the right line, and a deliberately inconsistent quote shown
   unchanged to prove the UI never recalculates
+- the customer picker, and the routes (shop, not found)
 - the review
 - the submit flow: disabled while pending, errors, a retry with the same key, and a success screen showing
   the sub-orders
@@ -1513,7 +1515,7 @@ strict TypeScript, ESLint with the react-hooks rules, Prettier, and as few depen
 | Test runner | Vitest: it shares the Vite config and transforms, and runs Jest-style tests | Jest: a second transform pipeline (Babel or ts-jest) for the same code |
 | DOM | jsdom, the environment most Testing Library examples assume | happy-dom: faster, but a less complete DOM |
 | Styling | one CSS file, semantic HTML | Tailwind, CSS Modules, a component kit: setup or dependencies a page of tables and forms doesn't need |
-| Server data | `useRequest`, about 60 lines | TanStack Query or SWR: caching, deduplication and retries that five calls don't need, plus a provider and a concept a reviewer must know. React 19's `use()` with Suspense: it needs a cache for its promises, which is the same library again |
+| Server data | `useRequest`, about 80 lines | TanStack Query or SWR: caching, deduplication and retries that five calls don't need, plus a provider and a concept a reviewer must know. React 19's `use()` with Suspense: it needs a cache for its promises, which is the same library again |
 
 **Precedent:** `create-vite` is the setup React's own documentation lists for building a React app without
 a framework. Vitest is the test runner built for Vite, and React Testing Library is the usual choice
@@ -1736,7 +1738,7 @@ be ordered yet." Where each message appears depends on its field:
 | `customer_id` (422) | an unknown customer | at the foot of the cart |
 | no response (status 0) | "Could not reach the server. …" | where the request was made, with Retry |
 | 5xx, or a body that isn't JSON | "The server had a problem. Please try again." | the same, with Retry |
-| any 422 on Place order | the cart became invalid since its quote, or `idempotency_key` | above the button, as "Your order wasn't placed.", with no retry: the cart has to change first. An `items.N.*` message also appears under that product, in its vendor group |
+| any 422 on Place order | the cart became invalid since its quote, or `idempotency_key` | above the button, as "Your order wasn't placed.", with no retry button: the cart has to change first (pressing Place order again sends the same refused cart and gets the same 422). An `items.N.*` message also appears under that product, in its vendor group |
 | status 0 or 5xx on Place order | a timeout | "We couldn't confirm your order. Retrying is safe: it won't be placed twice.", with a retry that sends the same Idempotency-Key (D-38) |
 | 404 on an order | `{"message": "Order not found."}` (D-27) | on the order page, with no retry |
 | an order URL that isn't 1–18 digits | `/orders/abc` | "Order not found.", without calling the API, whose route would answer with Laravel's route-not-found text |
@@ -1772,14 +1774,50 @@ limit) on that line. Browsers do the same for `<input min max>`: a value out of 
 **Why:** A message next to its line says which product to change. Keeping the API's words means a new
 validation rule needs no frontend change.
 
-**While an order is being placed,** the review page hides its "Back to the cart" link, so the customer
-can't leave and miss the outcome of an order that may already be placed. The submit is a `<form>`, so
+**While an order is being placed,** the review page hides its "Back to the cart" link, so the obvious
+way out doesn't hide the outcome of an order that may already be placed. The submit is a `<form>`, so
 pressing Enter also places the order.
 
 **Trade-offs:**
-- The header's customer picker stays enabled during a submit. Choosing another customer mid-request clears
-  the key, so a retry after an ambiguous failure counts as a new order, and could duplicate the first if
-  that one committed. That takes a deliberate change during a request of a few hundred milliseconds.
+- **The customer can still leave mid-request,** through the header's shop link or the browser's Back
+  button. That is safe for the cart: `checkout_key` is saved before the request (D-45), so submitting the
+  same cart later replays the order instead of placing a second one.
+- **The header's customer picker stays enabled during a submit.** Choosing another customer mid-request
+  clears the key, so a retry after an ambiguous failure counts as a new order, and could duplicate the
+  first if that one committed. That takes a deliberate change during a request of a few hundred
+  milliseconds.
 - Laravel's default wording for a line's field reads "The items.1.quantity field …" for the
 rare errors the inputs can't prevent. The quantity limits are written twice: in the FormRequest and in the
 cart (`MIN_QUANTITY`, `MAX_QUANTITY`, `MAX_LINES`).
+
+## D-48: Smaller frontend conventions
+These choices are visible in the SPA but small enough to share one entry, like D-40 for the API.
+
+**A sub-order's status changes on screen only when the customer presses Refresh status.** There is no
+polling and no push.
+- **Why:** the status moves once, from `pending` to `notified`, when the queue worker runs
+  `NotifyVendorJob` (D-08), and in the demo that worker is started by hand. A button makes the change
+  visible on demand, with one `GET /api/orders/{id}`.
+- **Rejected:**
+  - polling every few seconds, which repeats a request forever on a page whose data rarely changes
+  - server push (WebSockets, or server-sent events through Laravel Reverb), which is a broadcasting server
+    and a client library for one status flag
+- **Adding it later:** polling is a timer around `useRequest`'s `reload`, stopped once every sub-order is
+  `notified`.
+
+**`placed_at` is shown in the browser's time zone,** formatted with `toLocaleString('en-US', {dateStyle:
+'medium', timeStyle: 'short'})`, for example "Dec 8, 2026, 12:39 AM". The exact UTC value stays in
+`<time dateTime>`.
+- **Why:** a customer reads the time an order was placed in their own time zone. The API keeps one
+  unambiguous UTC value (D-40), and the display converts it. The locale is fixed because the app has no
+  i18n (`00-mission.md`).
+
+**Catalogue prices are formatted as USD** (`CATALOGUE_CURRENCY` in `lib/formatMoney.ts`).
+- **Why:** `GET /api/products` sends `unit_price` without a currency, because the app has a single
+  currency (D-02). Quotes and orders carry their own `currency`, and those screens use it.
+- **Adding a currency later:** a `currency` key on the product resource, an additive contract change.
+
+**Each page's `<h1>` takes focus when the page opens** (`PageHeading`).
+- **Why:** after a client-side navigation, a keyboard or screen-reader user would otherwise stay on the
+  link they used, on a page that has changed underneath them. Moving focus to the new heading is the usual
+  practice for single-page apps, and it is what a full page load does by itself.

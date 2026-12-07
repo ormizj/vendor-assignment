@@ -10,8 +10,8 @@ lifecycle, the data model, the pricing and discount pipeline, and the vendor not
 ## Prerequisites
 - PHP 8.4.1 or newer and Composer (`composer.lock` pins Symfony 8.2 and Pest 5, which need it). The quickest install on macOS is Laravel's
   [php.new](https://php.new): `/bin/bash -c "$(curl -fsSL https://php.new/install/mac/8.4)"`
-- Node.js 24.15 or later, or 22.22.2 or later on the 22 line (for the frontend; Vitest 5 and jsdom 31
-  need it)
+- Node.js 22.22.2 or later on the 22 line, 24.15 or later on the 24 line, or 26 or later (for the
+  frontend; this is jsdom 31's range, which Vitest 5 also fits)
 - No database server: the backend uses SQLite, and the queue uses the `database` driver.
 
 ## Backend
@@ -157,6 +157,7 @@ The frontend decisions are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
 - D-45: the saved cart
 - D-46: the customer picker
 - D-47: where errors appear
+- D-48: refreshing the order status, times, the catalogue currency and focus
 
 ### Tests and quality checks
 ```sh
