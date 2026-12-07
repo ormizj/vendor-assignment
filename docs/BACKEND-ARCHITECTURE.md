@@ -1,0 +1,524 @@
+# Backend architecture
+
+This document explains how the Laravel API in `backend/` turns a cart into a priced, discounted order. That
+order is split into one sub-order per vendor, and each vendor is notified through the queue. It is the
+blueprint the code follows. When the code changes, update this document in the same commit.
+
+**How to read it:**
+- The brief is in [`ASSIGNMENT.md`](../ASSIGNMENT.md).
+- The *why* behind each choice, and the alternatives we rejected, are in
+  [`ASSESSMENTS.md`](../ASSESSMENTS.md). This document cites the entry (`D-NN`) instead of repeating it.
+- The coding standards (style, query rules, test requirements) are in [`.claude/rules/`](../.claude/rules).
+  The HTTP contract itself is in [`70-api-contract.md`](../.claude/rules/70-api-contract.md).
+
+---
+
+## 1. Requirements traceability
+
+| Assignment item | Where it lives | Proved by |
+|---|---|---|
+| Backend 1: accept a cart input | `CartRequest` → `CartInput` DTO; `POST /api/cart/quote`, `POST /api/orders` | `CartValidationTest` |
+| Backend 2 / Task 1: lowest price per product | `PriceResolver`, using the `VendorOffer::cheapestFirst` scope (a tie goes to the lowest vendor id, D-03) | `PlaceOrderTest` › lowest price, tie-break |
+| Backend 3 / Task 4 (bonus): apply discount rules dynamically | `DiscountEngine` with the tagged `DiscountRuleInterface` rules (D-05, D-06) | `DiscountEngineTest`, the rule tests, the reference cart |
+| Bonus: quantity-based thresholds | `QuantityThresholdDiscountRule` | `QuantityThresholdDiscountRuleTest` (9 / 10 / 11 units) |
+| Bonus: product category | `CategoryDiscountRule` | `CategoryDiscountRuleTest` |
+| Bonus: `DiscountRuleInterface` with `CategoryDiscountRule`, `LoyaltyCustomerDiscountRule` | `app/Discounts/DiscountRuleInterface.php`; every rule implements it directly (D-16) | `CategoryDiscountRuleTest`, `LoyaltyCustomerDiscountRuleTest` |
+| Backend 4 / Task 2: one main order, sub-orders grouped by vendor | `VendorGrouper` builds one `QuotedSubOrder` per vendor (D-20); `OrderPlacer` persists one `Order` and one `SubOrder` per group | `VendorGrouperTest`, `PlaceOrderTest` › vendor grouping |
+| Backend 5 / Task 3: `NotifyVendorJob` per vendor sub-order | `OrderPlacer` dispatches it `afterCommit()` (D-08) | `PlaceOrderTest` › `Queue::assertPushed(NotifyVendorJob::class, N)`, with a closure that checks each job's sub-order |
+| Backend 6: log to `storage/logs/laravel.log` | `NotifyVendorJob::handle()` → `Log::info` on the default stack channel | `NotifyVendorJobTest` (`Log::spy()`) |
+| Backend 7: bind the discount rules and resolve them dynamically | `config/discounts.php` → `DiscountServiceProvider` tags them `discount.rules` → `DiscountEngine` | `DiscountRegistrationTest`: config → tags, and an extra tagged rule → engine (§6.3) |
+| Bonus tests: vendor grouping, lowest price, discount application, job dispatching | the test files in §10 | `PlaceOrderTest`, `VendorGrouperTest`, the rule tests, `DiscountEngineTest`, `NotifyVendorJobTest` |
+| Frontend 1–6 (backend side) | `GET /api/products`, `GET /api/customers`, the quote endpoint, `POST /api/orders`, `GET /api/orders/{id}` | `CatalogTest`, `QuoteCartTest`, `ShowOrderTest` |
+
+---
+
+## 2. Request lifecycle
+
+Both cart endpoints share one pipeline. The quote stops before anything is persisted, so the review screen
+and the placed order cannot disagree (D-09).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant SPA as React SPA
+    participant C as OrderController
+    participant A as PlaceOrder
+    participant Q as QuoteCart
+    participant P as PriceResolver
+    participant E as DiscountEngine
+    participant G as VendorGrouper
+    participant O as OrderPlacer
+    participant DB as Database
+    participant J as NotifyVendorJob
+
+    SPA->>C: POST /api/orders {customer_id, items}
+    Note over C: CartRequest validates first (422 on failure)
+    C->>A: handle(CartInput)
+    A->>Q: handle(CartInput)
+    Q->>DB: load customer withCount(orders)
+    Q->>P: resolve(CartInput)
+    P->>DB: whereIn query on vendor_offers plus eager loads
+    P-->>Q: list of PricedLine
+    Q->>E: apply(lines, customer)
+    E-->>Q: list of QuotedLine
+    Q->>G: group(quoted lines)
+    G-->>Q: list of QuotedSubOrder
+    Q-->>A: Quote
+    A->>O: place(Quote)
+    O->>DB: BEGIN, insert order, sub_orders, items, discounts
+    O->>J: dispatch per sub-order, afterCommit
+    O->>DB: COMMIT
+    Note over O,J: jobs are queued only after the commit succeeds
+    O-->>A: Order
+    A-->>C: Order with relations eager-loaded
+    C-->>SPA: 201 OrderResource
+    J->>DB: queue worker runs handle()
+    J->>J: Log::info Vendor notified of sub-order
+```
+
+`POST /api/cart/quote` goes through `CartQuoteController`, which calls `QuoteCart` directly (steps 3–13)
+and returns `200` with a `QuoteResource`. It never reaches `OrderPlacer`.
+
+**Each step is a class with one public method**, injected through the container. Each controller calls
+exactly one action (D-20):
+
+```
+CartRequest ──► CartInput
+                   │
+       QuoteCart ──┤  PriceResolver::resolve()   → list<PricedLine>
+                   │  DiscountEngine::apply()    → list<QuotedLine>
+                   │  VendorGrouper::group()     → list<QuotedSubOrder>  → Quote
+                   ▼
+      PlaceOrder ──►  OrderPlacer::place(Quote)  → Order  (DB::transaction + afterCommit jobs)
+```
+
+---
+
+## 3. Domain model
+
+```mermaid
+erDiagram
+    CATEGORIES ||--o{ PRODUCTS : contains
+    PRODUCTS ||--o{ VENDOR_OFFERS : "offered as"
+    VENDORS ||--o{ VENDOR_OFFERS : lists
+    CUSTOMERS ||--o{ ORDERS : places
+    ORDERS ||--|{ SUB_ORDERS : "split into"
+    VENDORS ||--o{ SUB_ORDERS : fulfils
+    SUB_ORDERS ||--|{ ORDER_ITEMS : contains
+    PRODUCTS ||--o{ ORDER_ITEMS : "sold as"
+    ORDER_ITEMS ||--o{ ORDER_ITEM_DISCOUNTS : carries
+```
+
+| Table | Columns | Constraints and indexes |
+|---|---|---|
+| `vendors` | `id`, `name` | |
+| `categories` | `id`, `name`, `slug` | `unique(slug)`. The discount config is keyed by slug (D-19) |
+| `products` | `id`, `category_id`, `name` | FK |
+| `vendor_offers` | `id`, `product_id`, `vendor_id`, `price` | FKs; `unique(product_id, vendor_id)`; `index(product_id, price)` for the lowest-price lookup |
+| `customers` | `id`, `name` | |
+| `orders` | `id`, `customer_id`, `currency`, `subtotal`, `discount_total`, `total`, timestamps | FK |
+| `sub_orders` | `id`, `order_id`, `vendor_id`, `status`, `subtotal`, `discount_total`, `total`, timestamps | FKs; `unique(order_id, vendor_id)`: one sub-order per vendor per order |
+| `order_items` | `id`, `sub_order_id`, `product_id`, `vendor_id`, `quantity`, `unit_price`, `line_subtotal`, `discount_total`, `line_total` | FKs. These are **price snapshots** (D-04) |
+| `order_item_discounts` | `id`, `order_item_id`, `rule_key`, `label`, `scope`, `amount` | FK |
+
+- **Every foreign key column is indexed.** `foreignId()->constrained()` adds the constraint but no index on
+  SQLite, so each one also gets `->index()`. Where a composite unique or index already starts with the
+  column, that index covers it.
+- **Money columns** (`price`, `subtotal`, `discount_total`, `total`, `unit_price`, `line_*`, `amount`) are
+  `unsignedBigInteger` cents (D-02). `currency` is always `USD`.
+- **Enums** (backed, cast on the models):
+  - `SubOrderStatus { Pending, Notified }`. This is the job's idempotency flag (§5.6).
+  - `DiscountScope { Line, Order }`
+  - Orders have no status column: there is no lifecycle (payment, shipping) in scope. The order's
+    `placed_at` in the API is its `created_at`.
+- **Customer vs. user:** `customers` is its own table. The skeleton's `users` table is the framework's
+  authentication default and is left untouched; nothing uses it, because there is no authentication (D-07).
+- **Loyalty** is not a column. `Customer::is_loyal` is an accessor over `orders_count` (D-07). It counts
+  **prior orders only** (D-18).
+
+Every model has a factory. The seeders build the demo catalogue:
+- three vendors and two or more categories
+- overlapping offers, including one exact tie
+- the products from the reference cart (§7)
+- a loyal customer (three seeded orders) and a new customer
+
+The seeded orders are created with factories, not through `OrderPlacer`, so seeding dispatches no jobs. The
+`Order` factory creates its sub-order and item too, so the rule that every order has at least one sub-order
+holds for the seeded orders as well.
+
+---
+
+## 4. Code layout
+
+```
+backend/app/
+├── Http/
+│   ├── Controllers/        ProductController, CustomerController, CartQuoteController, OrderController
+│   ├── Requests/           CartRequest (shared by quote and order) → toCartInput()
+│   └── Resources/          ProductResource, CustomerResource, QuoteResource, OrderResource,
+│                           SubOrderResource, OrderItemResource, AppliedDiscountResource
+├── Actions/                QuoteCart (price → discount → group), PlaceOrder (quote → persist → load);
+│                           the only classes a controller calls
+├── Services/               PriceResolver, VendorGrouper, OrderPlacer: one pipeline step each
+├── Discounts/
+│   ├── DiscountRuleInterface.php, DiscountContext.php, AppliedDiscount.php, DiscountEngine.php
+│   └── Rules/              QuantityThresholdDiscountRule, CategoryDiscountRule, LoyaltyCustomerDiscountRule
+├── Data/                   readonly DTOs: CartInput, CartLine, PricedLine, Quote, QuotedSubOrder, QuotedLine
+├── Enums/                  SubOrderStatus, DiscountScope
+├── Support/Money.php       the only rounding and allocation code
+├── Jobs/NotifyVendorJob.php
+├── Models/                 Vendor, Category, Product, VendorOffer, Customer, Order, SubOrder,
+│                           OrderItem, OrderItemDiscount (relations, casts, scopes, accessors only)
+└── Providers/              AppServiceProvider, DiscountServiceProvider
+backend/config/discounts.php
+```
+
+---
+
+## 5. The pipeline, step by step
+
+### 5.1 Validation: `CartRequest` → `CartInput`
+One FormRequest serves both cart endpoints, so the quote and the order accept exactly the same input.
+
+| Field | Rules |
+|---|---|
+| `customer_id` | `required`, `integer`, `exists:customers,id` |
+| `items` | `required`, `array`, `min:1` |
+| `items.*.product_id` | `bail`, `required`, `integer`, `distinct` (duplicates are rejected, D-14), `exists:products,id`, and `Rule::exists('vendor_offers', 'product_id')` with the message "has no available offer" |
+| `items.*.quantity` | `required`, `integer`, `min:1`, `max:9999`. The cap keeps `quantity × price × basis points` well inside 64-bit integers, so an absurd cart is a 422, never an overflow and a 500 (D-21) |
+
+`bail` stops at the first failing rule, so each bad `product_id` gets exactly one message. Examples:
+- an unknown id: `"items.0.product_id": ["The selected items.0.product_id is invalid."]`
+- a product with no offers: `"items.0.product_id": ["The product has no available offer."]`
+- a repeated id: `"items.1.product_id": ["The items.1.product_id field has a duplicate value."]`
+
+`toCartInput()` returns `CartInput { int $customerId; list<CartLine> $lines }`, where
+`CartLine { int $productId; int $quantity }` keeps the cart order. Everything after this point works
+with typed DTOs, never with the request array.
+
+### 5.2 `PriceResolver::resolve(CartInput): list<PricedLine>`
+- **One offer query** for every cart product, with no per-product queries: `VendorOffer::whereIn('product_id', …)`
+  with `product.category` and `vendor` eager-loaded (three batched queries, one per relation), ordered by the **`cheapestFirst` scope**
+  (`orderBy('price')->orderBy('vendor_id')`). The first offer per product is the best one, so the
+  tie-break (D-03) is part of the SQL and covered by a test.
+- `GET /api/products` uses the same scope, so the price shown in the catalogue is the price the order uses.
+- Output: one `PricedLine` per cart line, in cart order:
+  ```
+  PricedLine { productId, productName, categorySlug, categoryName,
+               vendorId, vendorName, quantity, unitPrice, subtotal }   // subtotal = unitPrice × quantity
+  ```
+- If an offer disappeared between validation and resolution, the resolver throws a
+  `ValidationException` keyed `items.N.product_id`, so the client still gets a 422, never a 500.
+
+### 5.3 `DiscountEngine::apply(list<PricedLine>, Customer): list<QuotedLine>`
+The engine is the **only** place the stacking policy lives (D-06). The rules never know about each other.
+Its constructor takes `iterable<DiscountRuleInterface> $rules`, which is the lazy generator that
+`$app->tagged()` returns, in config order.
+
+**Stage 1, line rules (they compete):**
+1. For each line, build `DiscountContext(customer, base: line.subtotal, line: line)`.
+2. Call `apply()` on every rule whose `scope()` is `Line`. Keep the **largest amount**. On equal amounts,
+   the rule listed **earlier in `config('discounts.rules')`** wins (D-19).
+3. Clamp the amount to the line subtotal, so a line never goes below 0.
+
+**Stage 2, order rules (they also compete):**
+1. Calculate `postStage1Subtotal = Σ (line.subtotal − stage-1 discount)`.
+2. For each rule whose `scope()` is `Order`, build `DiscountContext(customer, base: postStage1Subtotal,
+   line: null)`. Keep the **largest amount**, with the same config-order tie-break. Order discounts don't
+   stack with each other, just as line discounts don't (D-22). Clamp the amount to `postStage1Subtotal`.
+3. **Allocate** the winning amount to the lines with `Money::allocate(amount, weights)`, where each weight
+   is the line's value after stage 1. Each line gets its share as an `AppliedDiscount` with
+   `scope = Order`. A share of 0 cents isn't recorded.
+   - Because the amount is at most the sum of the weights, the largest-remainder method never gives a
+     line more than its weight. No line goes below 0.
+
+Output: `QuotedLine { PricedLine line; list<AppliedDiscount> discounts; int discountTotal; int total }`,
+in cart order.
+
+### 5.4 `VendorGrouper::group(list<QuotedLine>): list<QuotedSubOrder>`
+**This is where the lines are grouped into vendor sub-orders** (assignment Task 2). It is a separate step so
+that the grading point has its own class and its own test (D-20).
+- There is one `QuotedSubOrder { vendorId; vendorName; list<QuotedLine> lines; subtotal; discountTotal;
+  total }` per vendor, sorted by vendor id. The lines keep their cart order within a group.
+- `QuoteCart` then builds `Quote { Customer customer; list<QuotedSubOrder> subOrders; subtotal;
+  discountTotal; total; list<AppliedDiscount> discounts }`, where `discounts` is a summary grouped by
+  `rule_key` and `label`.
+- The totals are computed in the DTOs' named constructors (`QuotedSubOrder::fromLines()`,
+  `Quote::fromSubOrders()`). Every total is a sum of the level below it, so
+  `order = Σ sub-orders = Σ lines` holds by construction.
+
+### 5.5 `OrderPlacer::place(Quote): Order`
+Inside a single `DB::transaction()`:
+1. Create the `Order`: `customer_id`, `currency = USD`, and the quote totals.
+2. For each `QuotedSubOrder`, create a `SubOrder` (`status = Pending`), its `OrderItem` snapshots, and each
+   item's `OrderItemDiscount` rows.
+3. Call `NotifyVendorJob::dispatch($subOrder)->afterCommit()` for each sub-order. The jobs are queued only
+   if the transaction commits. On a rollback, no job ever exists (D-08).
+
+`PlaceOrder` then returns the order with everything `OrderResource` touches eager-loaded:
+`customer`, `subOrders.vendor`, `subOrders.items.product.category` and `subOrders.items.discounts`.
+`Model::shouldBeStrict()` turns any missed relation into an exception, not an N+1 query.
+
+**Prices are recalculated at placement (D-17).** The order runs the pipeline against live offers. It never
+trusts numbers from the client or from an earlier quote.
+
+### 5.6 `NotifyVendorJob`
+- `implements ShouldQueue`, with `Queueable` and `SerializesModels`. Its constructor takes the `SubOrder`.
+- `public int $tries = 3; public array $backoff = [10, 60];`
+- `handle()`:
+  1. Reload the sub-order. If its status is already `Notified`, return. This makes the job idempotent.
+  2. Load `vendor`, `order` and the item count.
+  3. Call `Log::info('Vendor notified of sub-order', [order_id, sub_order_id, vendor_id, vendor_name,
+     item_count, total])`. This goes to the default `stack` channel, so it lands in
+     `storage/logs/laravel.log`.
+  4. Set `status = Notified`. The sub-order's `updated_at` records when.
+- This is **at-least-once** delivery. If the worker dies between steps 3 and 4, a retry can log twice. For a
+  log-based notification that is the right side to err on; a real integration would pass the sub-order id
+  as an idempotency key.
+- It runs on the `database` queue (`QUEUE_CONNECTION=database`). Start it with `php artisan queue:work`.
+
+---
+
+## 6. Discount rules
+
+### 6.1 The contract (D-05, D-16)
+```php
+interface DiscountRuleInterface
+{
+    public function key(): string;                 // stable id: 'quantity', 'category', 'loyalty'
+    public function scope(): DiscountScope;        // Line or Order
+    public function apply(DiscountContext $context): ?AppliedDiscount;   // null = doesn't apply
+}
+
+final readonly class DiscountContext
+{
+    public function __construct(
+        public Customer $customer,
+        public int $base,              // cents the rule is applied to
+        public ?PricedLine $line,      // set for Line scope, null for Order scope
+    ) {}
+}
+
+final readonly class AppliedDiscount
+{
+    public function __construct(
+        public string $ruleKey,        // 'category'
+        public string $label,          // 'Electronics −10%'
+        public DiscountScope $scope,
+        public int $amount,            // cents, ≥ 0
+    ) {}
+}
+```
+Rules are **pure**: they make no database writes, have no side effects and do no hidden time lookups.
+
+### 6.2 The rules
+
+| Rule | `scope()` | Applies when | Amount | Config |
+|---|---|---|---|---|
+| `QuantityThresholdDiscountRule` | `Line` | `line.quantity` is at or above a tier; the highest tier met applies | `Money::percentOf(base, bp)` | `discounts.quantity.tiers` |
+| `CategoryDiscountRule` | `Line` | `line.categorySlug` is in the map | `Money::percentOf(base, bp)` | `discounts.category` |
+| `LoyaltyCustomerDiscountRule` | `Order` | `$context->customer->is_loyal` | `Money::percentOf(base, bp)` | `discounts.loyalty.basis_points` |
+
+The loyalty rule **never decides who is loyal**. It only reads the accessor. What "loyal" means
+(currently 3 or more prior orders) lives in `Customer::is_loyal` (D-07, D-18).
+
+### 6.3 Registration and dynamic resolution (assignment backend requirement 7)
+```php
+// config/discounts.php
+return [
+    'rules' => [                                   // order = tie-break priority in both stages
+        QuantityThresholdDiscountRule::class,
+        CategoryDiscountRule::class,
+        LoyaltyCustomerDiscountRule::class,
+    ],
+    'quantity' => ['tiers' => [10 => 500]],        // min quantity => basis points
+    'category' => ['electronics' => 1000],         // category slug => basis points
+    'loyalty'  => ['min_orders' => 3, 'basis_points' => 500],
+];
+```
+```php
+// DiscountServiceProvider::register()
+$this->app->tag(config('discounts.rules'), 'discount.rules');
+$this->app->bind(DiscountEngine::class,
+    fn (Application $app) => new DiscountEngine($app->tagged('discount.rules')));
+```
+Each rule gets its parameters through Laravel's contextual `#[Config]` attribute, for example
+`public function __construct(#[Config('discounts.category')] private array $rates)`. There are no magic
+numbers in the classes, and a unit test can call `new CategoryDiscountRule(['electronics' => 1000])`.
+
+**Adding a rule** takes one class and one config line. For example, a weekend discount:
+1. Write `WeekendDiscountRule implements DiscountRuleInterface`, with `scope()` returning `Order`. Inject a
+   clock to keep the rule pure.
+2. Add `WeekendDiscountRule::class` to `discounts.rules`.
+
+`DiscountEngine`, `QuoteCart`, `OrderPlacer`, the controllers and the Resources don't change.
+
+**How the test proves it** (`tests/Feature/Discounts/DiscountRegistrationTest.php`). The tags are
+registered once, when the app boots, and `Container::tag()` only appends. So a test can't change
+`config('discounts.rules')` afterwards and expect a new rule; re-registering the provider would tag every
+rule twice. The proof therefore checks the two links in the chain separately:
+1. **Config → tags:** the classes behind `app()->tagged('discount.rules')` equal
+   `config('discounts.rules')`, in the same order.
+2. **Tags → engine → API:** the test tags a test-only `FakeOrderRule` (`app()->tag(FakeOrderRule::class,
+   'discount.rules')`), then calls `POST /api/cart/quote`. The fake rule's discount appears in the
+   response, and no production class was touched.
+
+Together they show that a rule listed in config reaches the order pipeline with no code change.
+
+---
+
+## 7. Money (D-02)
+
+All amounts are integer cents. All percentages are integer basis points (1000 = 10%). `App\Support\Money`
+is the only class that rounds. Line discounts are rounded once per line. An order discount is rounded once
+on the order, and then split into whole cents by `allocate`.
+
+| Method | Behaviour |
+|---|---|
+| `percentOf(int $cents, int $bp): int` | Rounds half up: `intdiv($cents * $bp + 5000, 10000)` |
+| `allocate(int $amount, list<int> $weights): list<int>` | Largest-remainder method: floor each share `amount × wᵢ / Σw`, then give the leftover cents one at a time to the largest remainders, breaking ties by position. The result always sums to `amount`. If every weight is 0, every share is 0. |
+
+**Allocation leftover example:** `allocate(10, [1, 1, 1])` floors to `[3, 3, 3]`, which leaves 1 cent. The
+remainders are equal, so the first line gets it: `[4, 3, 3]`.
+
+### Reference cart, worked end to end
+The customer is loyal, and the config is the one shown in §6.3. This exact cart is a feature test
+(`30-discount-engine.md`).
+
+| Line | Vendor | Subtotal | Stage 1 (best line rule) | After stage 1 | Loyalty share | Final |
+|---|---|---|---|---|---|---|
+| 12 × USB-C cable, Electronics | A | 12000 | category −1200 (beats quantity −600) | 10800 | −540 | **10260** |
+| 2 × Headphones, Electronics | B | 20000 | category −2000 | 18000 | −900 | **17100** |
+| 3 × Notebook, Stationery | A | 1500 | none | 1500 | −75 | **1425** |
+
+- Post-stage-1 subtotal: 10800 + 18000 + 1500 = **30300**. Loyalty: `percentOf(30300, 500)` = **1515**.
+- `allocate(1515, [10800, 18000, 1500])` = [540, 900, 75]. These divide exactly, so there is no leftover.
+- Order: subtotal 33500, discount 4715, **total 28785**.
+- Sub-orders: **Vendor A 11685** (10260 + 1425) and **Vendor B 17100**.
+
+---
+
+## 8. API surface
+
+The endpoints, the request body, the conventions and the error codes are defined in
+[`70-api-contract.md`](../.claude/rules/70-api-contract.md). In short: `GET /api/products`,
+`GET /api/customers`, `POST /api/cart/quote`, `POST /api/orders` and `GET /api/orders/{id}`.
+
+The contract file is the **record of the response keys**. The sample below illustrates it.
+
+**The quote and the order share one shape**, so the frontend renders the review screen and the order screen
+with the same components. Keys that need persisted rows appear **only on a placed order** and are left out
+of a quote: `id`, `placed_at`, `sub_orders[].id` and `sub_orders[].status`. Stripe's
+upcoming-invoice preview does the same: it has the invoice's shape, without an `id`. On the frontend,
+`Order extends Quote`.
+
+```json
+{
+  "data": {
+    "id": 42,
+    "placed_at": "2026-12-07T18:30:00Z",
+    "customer": { "id": 1, "name": "Dana Loyal" },
+    "currency": "USD",
+    "subtotal": 33500,
+    "discount_total": 4715,
+    "total": 28785,
+    "discounts": [
+      { "rule_key": "category", "label": "Electronics −10%", "scope": "line", "amount": 3200 },
+      { "rule_key": "loyalty", "label": "Loyal customer −5%", "scope": "order", "amount": 1515 }
+    ],
+    "sub_orders": [
+      {
+        "id": 77,
+        "vendor": { "id": 1, "name": "Vendor A" },
+        "status": "pending",
+        "subtotal": 13500,
+        "discount_total": 1815,
+        "total": 11685,
+        "items": [
+          {
+            "product": { "id": 3, "name": "USB-C cable", "category": { "slug": "electronics", "name": "Electronics" } },
+            "quantity": 12,
+            "unit_price": 1000,
+            "line_subtotal": 12000,
+            "discount_total": 1740,
+            "line_total": 10260,
+            "discounts": [
+              { "rule_key": "category", "label": "Electronics −10%", "scope": "line", "amount": 1200 },
+              { "rule_key": "loyalty", "label": "Loyal customer −5%", "scope": "order", "amount": 540 }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+This is the reference cart from §7. For brevity, Vendor A's Notebook item and Vendor B's sub-order
+(17100) are left out.
+
+**Notes on the response shape:**
+- `customer` in a quote or order response has no `is_loyal`. After the order is placed the flag can change,
+  so the applied `discounts` are the record of what happened. `GET /api/customers` returns `is_loyal` and
+  `orders_count` for the picker.
+- `GET /api/products` returns each product with its category and `best_offer: { vendor, unit_price }`, from
+  the same `cheapestFirst` scope. A product with no offers has `best_offer: null`, and the SPA can't add it.
+- The order's `discounts` summary is grouped from the eager-loaded item discounts, by `rule_key` and
+  `label`. The frontend never adds money up itself.
+
+---
+
+## 9. Errors
+
+| Status | When | Source |
+|---|---|---|
+| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, empty `items`, unknown `customer_id` | `CartRequest`, using Laravel's standard `{message, errors}` shape |
+| 404 | Unknown order id, or an unknown `/api/*` route | Route model binding; JSON rendering in `bootstrap/app.php` |
+| 500 | An unexpected failure. The transaction rolls back and no job is queued | `APP_DEBUG=false` outside local, so no stack trace leaks |
+
+**CORS:** the SPA's dev server is on a different origin (D-01). Laravel's built-in `HandleCors` middleware
+already answers `api/*` with permissive defaults, which is enough for this demo with no credentials, so no
+`config/cors.php` is published. In production, `allowed_origins` would be limited to the SPA's host.
+
+---
+
+## 10. Testing map
+
+The coverage is required by [`50-testing.md`](../.claude/rules/50-testing.md). The folder follows what a
+test needs, as set up in `tests/Pest.php`:
+- **`tests/Unit`** is plain PHPUnit, with no app, container, config or database. It holds the pure classes,
+  constructed by hand.
+- **`tests/Feature`** boots the app with `RefreshDatabase` and uses factories, never the seeders. A test
+  goes here when it needs config, the container, a model accessor or the database, even if it tests one
+  class.
+
+| File | Proves |
+|---|---|
+| `tests/Unit/Support/MoneyTest.php` | rounding half up; `allocate` sums exactly, including a leftover case |
+| `tests/Unit/Discounts/QuantityThresholdDiscountRuleTest.php` | 9 / 10 / 11 units (dataset); highest tier wins; amount and label |
+| `tests/Unit/Discounts/CategoryDiscountRuleTest.php` | a mapped category applies, an unmapped one doesn't; amount and label |
+| `tests/Unit/Discounts/DiscountEngineTest.php` | the engine built from hand-made rules: the best line rule wins; the config-order tie-break; the best order rule wins; allocation sums exactly, including a leftover case; no line below 0 |
+| `tests/Unit/Orders/VendorGrouperTest.php` | one group per vendor, sorted by vendor id, each with exactly its own lines; the totals add up |
+| `tests/Feature/Discounts/LoyaltyCustomerDiscountRuleTest.php` | applies for a loyal customer and not otherwise; amount and label (reads the `is_loyal` accessor, so it needs the app) |
+| `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 2 orders and true at 3 |
+| `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API (§6.3) |
+| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100) |
+| `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset |
+| `tests/Feature/Orders/QuoteCartTest.php` | the quote matches the placed order exactly and writes no rows |
+| `tests/Feature/Orders/ShowOrderTest.php` | the order shape; 404 for an unknown id |
+| `tests/Feature/CatalogTest.php` | products with their best offer (including `null`); customers with `orders_count` and `is_loyal` |
+| `tests/Feature/Jobs/NotifyVendorJobTest.php` | `handle()` logs the message and context (`Log::spy()`); a second run is a no-op (it needs a persisted `SubOrder`) |
+| `tests/Feature/ApiErrorsTest.php` | (existing) JSON 404 for an unknown API route |
+
+---
+
+## 11. Out of scope, and where each would plug in
+
+| Not built | Where it would go |
+|---|---|
+| Authentication | Replace the `customer_id` field with `$request->user()` in `CartRequest::toCartInput()` |
+| Payments and stock | A step between `QuoteCart` and `OrderPlacer` inside `PlaceOrder` |
+| Multiple currencies | A `currency` column on `vendor_offers`; `Money` would become a value object |
+| Rules editable by an admin | A database-backed rule provider feeding the same `discount.rules` tag |
+| Real vendor notifications (mail, webhook) | Only `NotifyVendorJob::handle()` changes |
+| Pagination of products | `ProductController` returning `paginate()`; the seeded catalogue is small |

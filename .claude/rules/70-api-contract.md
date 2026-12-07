@@ -22,12 +22,35 @@ The request body for both `/api/cart/quote` and `/api/orders`:
 - Responses always come from API Resources, wrapped in `data` (Laravel's default).
 - **Errors** use Laravel's standard shape, `{ "message": "...", "errors": { "items.0.quantity": ["..."] } }`.
   The status codes are:
-  - 422 for validation failures, including a product with no offers and a `product_id` that appears
-    twice in `items` (rejected, not merged; ASSESSMENTS.md D-14)
+  - 422 for validation failures: an empty `items`, a quantity that is not an integer of at least 1, an
+    unknown `customer_id` or `product_id`, a product with no offers, and a `product_id` that appears twice
+    in `items` (rejected, not merged; ASSESSMENTS.md D-14)
   - 404 for an unknown id
   - 500 never leaks a stack trace (`APP_DEBUG=false` outside local)
+  - 404 for an unknown `/api/*` route too, still as JSON, never an HTML page
 - The quote and order responses share the same shape for lines, discounts and sub-orders, so the review
   screen and the order screen use the same components.
+
+## Response shapes (the record of keys; `api/types.ts` mirrors these)
+Money is integer cents. Every key listed is always present unless marked *order only*.
+
+- **Product:** `id`, `name`, `category {slug, name}`, `best_offer {vendor {id, name}, unit_price} | null`.
+  `null` means the product has no offers and can't be ordered.
+- **Customer** (in `GET /api/customers`): `id`, `name`, `orders_count`, `is_loyal`.
+- **Quote / Order:**
+  - `customer {id, name}`. There is no `is_loyal` here: the applied discounts are the record.
+  - `currency`, `subtotal`, `discount_total`, `total`
+  - `discounts[]`: a summary grouped by `rule_key` and `label`
+  - `sub_orders[]`
+  - *order only:* `id`, `placed_at` (the order's `created_at`)
+- **Sub-order:** `vendor {id, name}`, `subtotal`, `discount_total`, `total`, `items[]`. *Order only:* `id`,
+  `status` (`pending` | `notified`).
+- **Item:** `product {id, name, category {slug, name}}`, `quantity`, `unit_price`, `line_subtotal`,
+  `discount_total`, `line_total`, `discounts[]`.
+- **Discount:** `rule_key`, `label`, `scope` (`line` | `order`), `amount`.
+
+A quote leaves out the *order only* keys; it doesn't send them as `null`. A worked sample is in
+`docs/BACKEND-ARCHITECTURE.md` §8.
 
 ## Change discipline
 When an endpoint changes, update all of the following **in the same commit**:

@@ -27,7 +27,9 @@ assignment. TypeScript keeps the frontend types in step with the API Resources.
 
 ## D-02: Money as integer minor units
 **Decision:** All money is stored as integer cents: in the database, in PHP, in JSON and in TypeScript.
-Percentages are stored as basis points. Rounding (half up, per line) happens in one helper.
+Percentages are stored as basis points. Rounding (half up) happens in one helper, `App\Support\Money`:
+line discounts are rounded per line, and an order discount is rounded once and then split with
+`Money::allocate` (updated with D-22).
 
 **Context:** Pricing, discounts and per-vendor totals must add up exactly.
 
@@ -91,7 +93,8 @@ this scope.
    allocated pro-rata to the lines, and through them to the vendor sub-orders. Leftover cents from rounding
    are handed out by the largest-remainder method, so the shares always add up exactly.
 
-Totals never go below 0. The engine is the only place this policy lives.
+Totals never go below 0. The engine is the only place this policy lives. Several order rules compete
+the same way line rules do: the best one wins (D-22).
 
 **Context:** Several rules can match the same line, and the assignment doesn't say how they combine. Orders
 are also split into vendor sub-orders, so a customer-level discount still needs a defined share for each
@@ -180,6 +183,10 @@ the cart reducer and the submit flow.
 
 **Why:** Pest is Laravel's default and reads well for reviewers. The required coverage maps one-to-one to the
 bonus list: vendor grouping, lowest price, discounts and job dispatching.
+
+**Update:** `tests/Unit` has no app, so a class test that needs config, the container, an accessor or the
+database lives in `tests/Feature`. That applies to the loyalty rule, `is_loyal`, the job and the rule
+registration. The folder follows the test's needs; see `50-testing.md`.
 
 ## D-11: AI tooling committed with the submission
 **Decision:** We commit `.claude/` (the rules, skills, subagents and settings), `.mcp.json` and
@@ -280,3 +287,204 @@ add a normalisation step whose only job is to hide that bug.
 
 **Trade-offs:** A third-party client has to merge its own lines first. The error message names the
 offending index, so the fix is obvious.
+
+## D-15: `docs/` holds the architecture narrative; `.claude/rules/` holds the standards
+**Decision:** `docs/BACKEND-ARCHITECTURE.md` describes how the backend works end to end: the request
+lifecycle, the domain model, each pipeline step, the money arithmetic, the response shape and the test map.
+It was written before the domain code and is the blueprint the code follows. The rule files keep the coding
+standards, and this file keeps the *why*. The architecture document links to both instead of copying them.
+
+**Context:** Before this document, the design was spread across fourteen ASSESSMENTS entries and nine rule
+files. A reviewer had no single place that showed how a cart becomes an order.
+
+**Options considered:**
+- one architecture document in `docs/`
+- growing `README.md`
+- relying on ASSESSMENTS and the rules alone
+
+**Why:** The README is for setup, and ASSESSMENTS records decisions one at a time; neither shows the flow.
+A separate document with Mermaid diagrams (which GitHub renders) gives a reviewer the whole picture in one
+read. `80-workflow.md` requires it to change in the same commit as the code it describes.
+
+**Trade-offs:** Another file to keep in step. To limit drift, it cites `D-NN` entries and the rule files
+instead of restating them.
+
+## D-16: One `apply(DiscountContext)` method on `DiscountRuleInterface`
+**Decision:** `DiscountRuleInterface` declares `key()`, `scope()` and
+`apply(DiscountContext $context): ?AppliedDiscount`. `DiscountContext` is a readonly DTO holding the
+`Customer`, the `base` amount in cents, and `?PricedLine $line`. The line is set for `Line` rules and is
+`null` for `Order` rules. Every rule, including the two the assignment names (`CategoryDiscountRule`,
+`LoyaltyCustomerDiscountRule`), implements the interface directly.
+
+**Context:** Line rules need a cart line. Order rules need the subtotal after stage 1. The assignment asks
+for a single `DiscountRuleInterface`.
+
+**Options considered:**
+| Option | Shape | Verdict |
+|---|---|---|
+| **One `apply(DiscountContext)` (chosen)** | One interface, one method; the engine fills the context per stage | Matches the assignment literally; one contract for the engine to iterate over |
+| Two sub-interfaces | `LineDiscountRule::apply(PricedLine, Customer)` and `OrderDiscountRule::apply(int, Customer)`, both extending a bare `DiscountRuleInterface` | Stricter types, but `scope()` becomes redundant, the engine needs `instanceof`, and the interface the assignment names no longer has the method that matters |
+
+**Why:** One method keeps the contract the assignment asks for, and the engine treats all rules the same.
+The context object can gain fields (a clock, say) without changing any rule's signature.
+
+**Trade-offs:** A `Line` rule has to handle `$context->line === null`. It returns `null` in that case,
+which the engine never triggers, because it builds line contexts only for `Line` rules.
+
+## D-17: Prices are recalculated when the order is placed
+**Decision:** `POST /api/orders` always runs the full pipeline against the offers as they are at that
+moment. The client sends only `customer_id` and `items`; the API never accepts prices or an expected total.
+
+**Context:** The review screen shows a quote. An offer could change between the quote and the submit.
+
+**Worked example** (the reference cart): the quote is 28785. Vendor B then raises Headphones from 10000 to
+10500. The Headphones line becomes 21000 − 2100 = 18900, the post-stage-1 subtotal 31200, loyalty 1560:
+| Policy | Result |
+|---|---|
+| **Recompute (chosen)** | 201, total **29640**; the order response shows the real numbers |
+| `expected_total` guard | The client sends 28785; the API answers 409 "prices changed" and the SPA quotes again |
+
+**Real-world precedent:** Shopify recalculates the cart when checkout completes. Marketplaces such as Amazon
+show a "price changed" notice in the cart rather than blocking the order at submission.
+
+**Why:** Nothing in this API can change an offer, so a drift guard would protect against a case that can't
+happen in the demo, at the cost of a contract field, an error path and tests. Recalculating keeps the
+server the only source of prices (D-09).
+
+**Trade-offs:** In a system where offers did change, a customer could be charged a different total from the
+one they reviewed. The upgrade path is the `expected_total` guard above. It would be a contract change
+(`70-api-contract.md`) and wouldn't touch the pipeline.
+
+## D-18: Loyalty counts only orders placed before this one
+**Decision:** `Customer::is_loyal` is evaluated on the customer as loaded before the order transaction
+(`withCount('orders')`). The order being placed doesn't count towards its own loyalty discount.
+
+**Worked example** (loyalty at 3 orders, 5%; a cart worth 30300 after line discounts):
+| Past orders | Chosen policy | Counting the current order |
+|---|---|---|
+| 2 | not loyal, total **30300** | loyal, total 28785 |
+| 3 | loyal, total **28785** | loyal, total 28785 |
+
+**Real-world precedent:** Points and tier programs (for example Smile.io and Shopify's VIP tiers) grant
+status from completed purchases; the purchase that crosses a threshold earns the status for *next* time.
+
+**Why:** The status is a fact about the customer at checkout, so the quote and the order always agree. The
+alternative would make the accessor reason about an order that doesn't exist yet, and the quote would have
+to pretend it does.
+
+**Trade-offs:** A customer's third order isn't discounted; the fourth is. The threshold in config reads as
+"after 3 orders". For the same reason, quote and order responses don't expose `is_loyal`: it can change
+once the order is placed, so the applied discounts are the record. The customer picker gets it from
+`GET /api/customers`.
+
+## D-19: Categories as a table, discounts keyed by slug, and ties between rules
+**Decision:**
+- Categories are a `categories` table (`id`, `name`, unique `slug`), and products have a `category_id`
+  foreign key. `config('discounts.category')` maps a category **slug** to basis points.
+- When two line rules give the same amount on a line, the rule listed earlier in
+  `config('discounts.rules')` wins.
+
+**Options considered:**
+- a `category` string column on `products`
+- a PHP enum
+- a table (chosen)
+
+**Why:**
+- A table is the normalised, standard model: the category name is shown in the UI, and products are
+  grouped by it. Keying the config by slug keeps it readable (`'electronics' => 1000`) and stable across
+  databases, where ids are not.
+- The engine needs a deterministic winner for equal amounts, so a test can pin down the label the customer
+  sees. Config order is already the list a developer edits, so it doubles as the priority, like Magento's
+  rule priority.
+
+**Trade-offs:** Renaming a slug means updating the config. The tie-break only decides which label is shown;
+the amount is the same either way.
+
+## D-20: Pipeline layering: Actions orchestrate, Services do one step, grouping has its own class
+**Decision:**
+- **Two actions** (`app/Actions`):
+  - `QuoteCart`: price → discount → group → `Quote`
+  - `PlaceOrder`: `QuoteCart` → persist → eager-load
+- **One service per pipeline step** (`app/Services`): `PriceResolver`, `VendorGrouper` and `OrderPlacer`.
+  The discount step is `DiscountEngine` in `app/Discounts`.
+- **Each controller calls exactly one action.**
+- **Vendor grouping** is `VendorGrouper::group(list<QuotedLine>): list<QuotedSubOrder>`, sorted by vendor
+  id. The DTOs' named constructors sum the totals.
+
+**Context:** The first draft had the discount engine build the vendor groups, and the controller call two
+classes. Assignment Task 2 ("group products by vendor") is a graded item, but it was hidden inside the
+discount code. The thin-controller rule (`20-laravel.md`) also asks for one call per controller.
+
+**Options considered:**
+- grouping inside `DiscountEngine`
+- grouping in a named constructor on the `Quote` DTO
+- a dedicated step (chosen)
+
+**Why:** A reviewer looking for "grouping" finds a class with that name and a test of its own
+(`VendorGrouperTest`). The engine stays about discounts only. Actions versus services is the usual Laravel
+split: an action is a use case a controller calls, and a service is a reusable step.
+
+**Trade-offs:** One more small class. Sorting by vendor id makes the output deterministic for tests and the
+UI.
+
+## D-21: Line quantity is capped at 9999
+**Decision:** `items.*.quantity` is validated as `integer|min:1|max:9999`.
+
+**Context:** Without a cap, an absurd quantity overflows 64-bit integer cents. For example, 10¹² units ×
+1000 cents × 1000 bp exceeds `PHP_INT_MAX`. PHP then turns the number into a float, and `intdiv()` throws
+a `TypeError` under strict types, which is a 500 instead of a 422.
+
+**Worked example:** `{"product_id": 3, "quantity": 10000}` returns 422 with
+`"items.0.quantity": ["The items.0.quantity field must not be greater than 9999."]`. The worst valid line is
+9999 units × a $1M unit price (10⁸ cents) × 10000 bp, about 10¹⁶, which is still far below
+`PHP_INT_MAX` (about 9.2 × 10¹⁸).
+
+**Options considered:** 999 (consumer-shop style), 9999 (chosen), 100000 (B2B bulk), no cap.
+
+**Why:** Storefronts commonly cap a line at 999 or 9999. 9999 leaves room for bulk quantity tiers, and keeps
+every product of quantity, price and basis points exact in integers.
+
+**Trade-offs:** A genuine order of 10000 units or more has to be split across orders. That is acceptable
+for this domain.
+
+## D-22: Order-scope rules compete; the best one wins
+**Decision:** In stage 2, every `Order` rule is evaluated on the same post-stage-1 subtotal. Only the
+**largest** amount applies, and an equal amount goes to the rule listed earlier in config. That amount is
+then allocated pro-rata (D-06). Today loyalty is the only order rule, so this decides how a second one
+(such as the weekend rule in the architecture document) would behave.
+
+**Worked example** (reference cart, 30300 after stage 1; loyalty 5%; a hypothetical weekend rule of 2%):
+| Policy | Order discount | Total |
+|---|---|---|
+| **Compete (chosen)** | max(1515, 606) = 1515 | **28785** |
+| Sequential in config order | 1515, then 2% of 28785 = 576, so 2091 | 28209 |
+| Additive on the same base | 1515 + 606 = 2121 | 28179 |
+
+**Real-world precedent:** As in D-06, the default on major platforms is that discounts of the same class
+don't combine unless a merchant explicitly configures it. Shopify's discount combinations are opt-in per
+discount, and Magento uses rule priority with "Discard subsequent rules".
+
+**Why:** The same policy at both stages ("best in class wins") is easy to explain in the UI, independent
+of order, and needs no cap. Because a single amount, capped at the subtotal, is allocated by the remaining
+line values, no line can go below 0.
+
+**Trade-offs:** A loyal customer gets no extra benefit from a second order promotion. Changing that would
+only touch stage 2 of `DiscountEngine`.
+
+## D-23: Minimal schema: no order status, no customer email, one notification flag
+**Decision:**
+- `orders` has **no `status` column**. The API's `placed_at` is the order's `created_at`.
+- `customers` has only `id` and `name`.
+- `sub_orders.status` (`SubOrderStatus`: `pending` or `notified`) is the **only** record that the vendor
+  was notified. There is no separate `notified_at`; `updated_at` records when.
+
+**Context:** The requirements audit flagged these as untraced to `ASSIGNMENT.md` (00-mission.md: build
+nothing that doesn't trace), or as recording the same fact twice.
+
+**Why:**
+- With no payment or fulfilment in scope, an order status would have one value forever.
+- Nothing reads an email.
+- One flag means the job's idempotency check can never disagree with another column.
+
+**Trade-offs:** Adding a lifecycle later, such as payment or shipping, adds an `OrderStatus` enum and a
+column. That is a migration and a cast, with no pipeline change.

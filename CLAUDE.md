@@ -2,7 +2,9 @@
 
 This repo is a graded take-home assignment: multi-vendor order processing with a dynamic pricing and
 discount engine. It has a Laravel API (`backend/`) and a React + TypeScript SPA (`frontend/`). The full brief
-is in `ASSIGNMENT.md`, and every design decision is recorded in `ASSESSMENTS.md`.
+is in `ASSIGNMENT.md`, and every design decision is recorded in `ASSESSMENTS.md`. How the backend works end
+to end (the lifecycle, the schema, the pipeline and the response shape) is in `docs/BACKEND-ARCHITECTURE.md`;
+read it before any backend work.
 
 ## Read before working
 The detailed standards live in `.claude/rules/`. Do not duplicate them here. If a rule is wrong, fix the

@@ -28,5 +28,7 @@ Run these checks for every part you changed. Report the actual result; never cla
   - how to run the tests
   - where the vendor-notification log appears
   - a short summary of the discount policy, with a link to `ASSESSMENTS.md`
+- Keep `docs/BACKEND-ARCHITECTURE.md` in step with the backend code, in the same commit as the change it
+  describes.
 - `ASSESSMENTS.md` is the decision log. Add an entry with the next `D-NN` number whenever you make a choice
   that a reviewer might question.

@@ -9,7 +9,7 @@ paths:
 - Every PHP file starts with `declare(strict_types=1);`.
 - Type every property, parameter and return. Use `readonly` classes or properties for DTOs and value objects
   (for example `CartLine`, `PricedLine` and `AppliedDiscount`).
-- Use backed enums for statuses and fixed sets, such as `OrderStatus`, `SubOrderStatus` and `DiscountScope`.
+- Use backed enums for statuses and fixed sets, such as `SubOrderStatus` and `DiscountScope`.
   Never use string literals for them.
 - Formatting must be Pint-clean (`vendor/bin/pint`). Static analysis must be Larastan-clean at level 6 or
   higher (`vendor/bin/phpstan`).
@@ -17,8 +17,8 @@ paths:
 ## Where code goes
 - **Controllers are thin:** they get a FormRequest, call one service or action, and return a Resource. They
   contain no business logic and no queries.
-- **FormRequests** validate all input. That covers existence (`exists:products,id`), integer quantities of
-  at least 1, and no duplicate product ids. Combine duplicates or reject them, and document which.
+- **FormRequests** validate all input. That covers existence (`exists:products,id`), integer quantities from
+  1 to 9999 (the cap prevents integer overflow, D-21), and no duplicate product ids. Combine duplicates or reject them, and document which.
 - **API Resources** shape every response. Never return a raw model or array from a controller.
 - **Business logic** lives in `app/Services` or `app/Actions`. **Models** contain only relations, casts,
   scopes and accessors.

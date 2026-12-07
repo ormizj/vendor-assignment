@@ -3,7 +3,9 @@
 A Laravel API (`backend/`) and a React + TypeScript SPA (`frontend/`) for multi-vendor orders: lowest
 vendor price per product, one sub-order per vendor, a queued vendor notification per sub-order, and a
 dynamic discount rule engine. The brief is in [`ASSIGNMENT.md`](ASSIGNMENT.md); every design decision and
-the alternatives we rejected are in [`ASSESSMENTS.md`](ASSESSMENTS.md).
+the alternatives we rejected are in [`ASSESSMENTS.md`](ASSESSMENTS.md). How the backend works (the request
+lifecycle, the data model, the pricing and discount pipeline, and the vendor notifications) is in
+[`docs/BACKEND-ARCHITECTURE.md`](docs/BACKEND-ARCHITECTURE.md).
 
 ## Prerequisites
 - PHP 8.4 and Composer. The quickest install on macOS is Laravel's

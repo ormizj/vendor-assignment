@@ -10,7 +10,13 @@ paths:
 ## Backend: Pest
 - Write tests with `describe` and `it`, and assert with `expect()`. Use datasets for threshold boundaries
   (for example 9, 10 and 11 units).
-- Use `RefreshDatabase` and factories. Never depend on seeders or on state from another test.
+- **Choose the folder by what the test needs** (`tests/Pest.php`):
+  - `tests/Unit` is plain PHPUnit, with no app, config, container or database. Use it for pure classes
+    built by hand: `Money`, the engine, `VendorGrouper`, and the quantity and category rules.
+  - `tests/Feature` boots the app with `RefreshDatabase`. Use it for anything that touches config, the
+    container, a model accessor or the database, even if it tests a single class. That includes the
+    loyalty rule, `is_loyal`, the job and the rule registration.
+- Use factories. Never depend on seeders or on state from another test.
 - Name a test after the behaviour it checks: `it('selects the lowest offer per product')`, not
   `test_case_3`.
 
@@ -22,20 +28,24 @@ paths:
   are correct.
 - **Job dispatching:** `Queue::assertPushed(NotifyVendorJob::class, N)`, with a closure that checks each job
   carries the correct sub-order.
-- **Validation:** unknown product, quantity of 0, non-integer quantity and empty cart each return 422.
+- **Validation:** unknown product, a product with no offers, a duplicate product, a quantity of 0, a
+  quantity of 10000, a non-integer quantity and an empty cart each return 422.
 - **Quote endpoint:** returns the same numbers as the placed order, and writes no rows.
 - **The reference cart** from `30-discount-engine.md` asserts the exact cents: 28785, 11685 and 17100.
 
-**Unit tests:**
+**Class-level tests** (Unit or Feature, by the folder rule above; the exact files are in
+`docs/BACKEND-ARCHITECTURE.md` §10):
 - Each rule:
   - applies at its threshold or category
   - doesn't apply otherwise
   - produces the correct amount and label
 - The engine:
-  - the best line discount wins
+  - the best line discount wins, and so does the best order discount; ties go to config order
   - order discounts are allocated pro-rata and add up exactly, including a rounding-leftover case
   - a total is never below 0
-  - a rule added only in config is picked up without any engine change
+- `VendorGrouper`: one group per vendor, each with exactly its own lines.
+- Registration: the rules in `config('discounts.rules')` are what's tagged, and an extra tagged rule reaches
+  the quote endpoint with no engine change.
 - The `is_loyal` accessor: false at 2 orders, true at 3.
 - `NotifyVendorJob::handle()` logs the expected message and context (`Log::spy()`), and is idempotent.
 
