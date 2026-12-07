@@ -70,7 +70,7 @@ describe('Cart validation', function () {
             ->and(array_keys($errors))->toContain($errorKey);
 
         if ($message !== null) {
-            // `bail` on customer_id, items and product_id: each bad value gets exactly one message.
+            // `bail` on customer_id, items, product_id and quantity: each bad value gets exactly one message.
             expect($errors[$errorKey])->toBe([$message]);
         }
 
@@ -158,6 +158,17 @@ describe('Cart validation', function () {
         ],
         'quantity as true' => [
             fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => [['product_id' => $ids['offered'], 'quantity' => true]]],
+            'items.0.quantity',
+            'The items.0.quantity field must be an integer.',
+        ],
+        // A numeric string that is also out of range fails min or max too; bail keeps it to one message.
+        'quantity as the string "0"' => [
+            fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => [['product_id' => $ids['offered'], 'quantity' => '0']]],
+            'items.0.quantity',
+            'The items.0.quantity field must be an integer.',
+        ],
+        'quantity as the string "10000"' => [
+            fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => [['product_id' => $ids['offered'], 'quantity' => '10000']]],
             'items.0.quantity',
             'The items.0.quantity field must be an integer.',
         ],

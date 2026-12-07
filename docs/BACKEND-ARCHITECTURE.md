@@ -200,12 +200,13 @@ One FormRequest serves both cart endpoints, so the quote and the order accept ex
 | `customer_id` | `bail`, `required`, `integer:strict`, `exists:customers,id` |
 | `items` | `bail`, `required`, `array`, `list` (a JSON array, not an object, D-37), `min:1`, `max:500` (`CartRequest::MAX_LINES`, Shopify's cart limit, D-34) |
 | `items.*.product_id` | `bail`, `required`, `integer:strict`, `distinct` (duplicates are rejected, D-14), `exists:products,id`, and the `HasAvailableOffer` rule with the message "The product has no available offer." (D-26) |
-| `items.*.quantity` | `required`, `integer:strict`, `min:1`, `max:9999` (D-21). The integer bound for the money maths is the order subtotal cap below, not this |
+| `items.*.quantity` | `bail`, `required`, `integer:strict`, `min:1`, `max:9999` (D-21). The integer bound for the money maths is the order subtotal cap below, not this |
 
 `integer:strict` accepts only a JSON integer. Laravel's default `integer` rule, built for HTML forms, would
 also take `"12"`, `12.0` and `true` (as 1), so those get 422 too (D-37).
 
-`bail` stops at the first failing rule, so each bad `customer_id` or `product_id`, or an `items` that isn't an array, gets exactly one message.
+`bail` stops at the first failing rule, so each bad `customer_id`, `product_id` or `quantity`, or an `items` that
+isn't an array, gets exactly one message (`"quantity": "0"` says only "must be an integer", D-37).
 Examples:
 - an unknown id: `"items.0.product_id": ["The selected items.0.product_id is invalid."]`
 - a product with no offers: `"items.0.product_id": ["The product has no available offer."]`

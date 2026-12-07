@@ -501,8 +501,9 @@ split: an action is a use case a controller calls, and a service is a reusable s
 UI.
 
 ## D-21: Line quantity is capped at 9999
-**Decision:** `items.*.quantity` is validated as `integer:strict|min:1|max:9999`. It was `integer` until D-37
-made every id and quantity a strict JSON integer.
+**Decision:** `items.*.quantity` is validated as `bail|required|integer:strict|min:1|max:9999`. It was `integer` until
+D-37 made every id and quantity a strict JSON integer, and `bail` came with D-37 too, so a bad quantity gets
+one message.
 
 **Context:** Without a cap, an absurd quantity overflows 64-bit integer cents. For example, 10¹⁶ units ×
 1000 cents is 10¹⁹, above `PHP_INT_MAX` (about 9.2 × 10¹⁸). PHP then turns the number into a float, and the
@@ -1100,8 +1101,10 @@ commit bodies and `20-laravel.md`. They decide what fails loudly, so a reviewer 
 
 ## D-37: Ids and quantities must be JSON integers, and `items` must be a list
 **Decision:** `CartRequest` validates `customer_id`, `items.*.product_id` and `items.*.quantity` with
-`integer:strict`, and `items` with `list`. `customer_id` and `items` also get `bail`, as `product_id` already
-had, so each bad id, or an `items` that isn't an array, gets one message.
+`integer:strict`, and `items` with `list`. `customer_id`, `items` and `items.*.quantity` also get `bail`, as
+`product_id` already had, so each bad id or quantity, or an `items` that isn't an array, gets one message.
+Without `bail` on the quantity, a numeric string out of range failed twice: `"0"` is not an integer *and*
+less than 1, because Laravel's size rules read a numeric string as a number.
 
 **Context:** The backend audit sent unusual JSON to the cart endpoints. Laravel's default `integer` rule
 checks PHP's `FILTER_VALIDATE_INT`, not the value's type, so it accepted `"12"`, `12.0` and `true`, and the
@@ -1114,6 +1117,7 @@ to reject these inputs.
 | `"quantity": 12` | 200 | 200 |
 | `"quantity": "12"` | 200, priced as 12 units | 422 "The items.0.quantity field must be an integer." |
 | `"quantity": 12.0` | 200, priced as 12 units | 422, the same message |
+| `"quantity": "0"` | 422 "must be at least 1." | 422 "The items.0.quantity field must be an integer." only; before `bail` it also said "must be at least 1." |
 | `"customer_id": true`, `"product_id": true`, `"quantity": true` | 200: customer 1 (Dana Loyal, so loyalty applies), product 1 (Headphones), 1 unit, total 8550 | 422 on all three fields |
 | `"items": {"first": {"product_id": 3, "quantity": 1}}` | 200 | 422 "The items field must be a list." |
 
