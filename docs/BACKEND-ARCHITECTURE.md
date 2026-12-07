@@ -205,7 +205,8 @@ with typed DTOs, never with the request array.
   with `product.category` and `vendor` eager-loaded (three batched queries, one per relation), ordered by the **`cheapestFirst` scope**
   (`orderBy('price')->orderBy('vendor_id')`). The first offer per product is the best one, so the
   tie-break (D-03) is part of the SQL and covered by a test.
-- `GET /api/products` uses the same scope, so the price shown in the catalogue is the price the order uses.
+- `GET /api/products` uses the same scope, through the `Product::bestOffer` has-one (eager-loading keeps the
+  first, cheapest row per product), so the price shown in the catalogue is the price the order uses.
 - Output: one `PricedLine` per cart line, in cart order:
   ```
   PricedLine { productId, productName, categorySlug, categoryName,

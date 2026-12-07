@@ -16,7 +16,9 @@ paths:
 
 ## Where code goes
 - **Controllers are thin:** they get a FormRequest, call one service or action, and return a Resource. They
-  contain no business logic and no queries.
+  contain no business logic and build no queries. A read-only endpoint with nothing to orchestrate (a list,
+  or one record by id) may call one named model scope that holds its eager loads
+  (`Product::query()->forCatalogue()->get()`).
 - **FormRequests** validate all input. That covers existence (`exists:products,id`), integer quantities from
   1 to 9999 (the cap prevents integer overflow, D-21), and no duplicate product ids. Combine duplicates or reject them, and document which.
 - **API Resources** shape every response. Never return a raw model or array from a controller.

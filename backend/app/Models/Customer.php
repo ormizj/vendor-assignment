@@ -7,6 +7,7 @@ namespace App\Models;
 use Database\Factories\CustomerFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\WithoutTimestamps;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -28,6 +29,16 @@ class Customer extends Model
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class);
+    }
+
+    /**
+     * Customers for the picker, with the order count is_loyal needs, in id order.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeForPicker(Builder $query): void
+    {
+        $query->withCount('orders')->orderBy('id');
     }
 
     /**
