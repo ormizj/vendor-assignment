@@ -8,7 +8,7 @@ lifecycle, the data model, the pricing and discount pipeline, and the vendor not
 [`docs/BACKEND-ARCHITECTURE.md`](docs/BACKEND-ARCHITECTURE.md).
 
 ## Prerequisites
-- PHP 8.3 or newer (developed on 8.4) and Composer. The quickest install on macOS is Laravel's
+- PHP 8.4.1 or newer and Composer (`composer.lock` pins Symfony 8.2 and Pest 5, which need it). The quickest install on macOS is Laravel's
   [php.new](https://php.new): `/bin/bash -c "$(curl -fsSL https://php.new/install/mac/8.4)"`
 - Node.js 20 or later (for the frontend)
 - No database server: the backend uses SQLite, and the queue uses the `database` driver.
