@@ -158,4 +158,19 @@ describe('Cart validation', function () {
         'minimum: 1' => [1],
         'maximum: 9999' => [9999],
     ]);
+
+    it('flags every copy of a repeated product id, not just the second', function (string $endpoint) {
+        Queue::fake();
+        $ids = validationCatalogue();
+
+        $errors = postJson($endpoint, ['customer_id' => $ids['customer'], 'items' => [
+            ['product_id' => $ids['offered'], 'quantity' => 6],
+            ['product_id' => $ids['offered'], 'quantity' => 5],
+        ]])->assertUnprocessable()->json('errors');
+
+        expect($errors)->toBe([
+            'items.0.product_id' => ['The items.0.product_id field has a duplicate value.'],
+            'items.1.product_id' => ['The items.1.product_id field has a duplicate value.'],
+        ]);
+    })->with('cart endpoints');
 });
