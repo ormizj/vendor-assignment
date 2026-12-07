@@ -243,3 +243,152 @@ tbody th {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* Prices from the quote */
+
+.is-updating {
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+
+.updating,
+.prompt,
+.muted {
+  color: var(--muted);
+}
+
+.cart-line-pricing {
+  margin-top: 0.4rem;
+}
+
+.cart-line-total {
+  margin: 0.2rem 0 0;
+  font-weight: 600;
+  text-align: right;
+}
+
+.field-error {
+  margin: 0.35rem 0 0;
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+
+.cart-summary {
+  margin-top: 1rem;
+}
+
+.discount-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.9rem;
+  color: var(--success);
+}
+
+.discount-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.totals,
+.sub-order-totals {
+  margin: 0.5rem 0 1rem;
+}
+
+.totals div,
+.sub-order-totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.15rem 0;
+}
+
+.totals dd,
+.sub-order-totals dd {
+  margin: 0;
+}
+
+.totals-discount {
+  color: var(--success);
+}
+
+.totals-total {
+  font-weight: 700;
+  border-top: 1px solid var(--border);
+  margin-top: 0.25rem;
+  padding-top: 0.35rem !important;
+}
+
+a.button {
+  display: inline-block;
+  padding: 0.45rem 1rem;
+  border-radius: 6px;
+  text-decoration: none;
+  border: 1px solid var(--border);
+}
+
+a.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+/* Review and order screens */
+
+.sub-order {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.sub-order-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.sub-order-totals {
+  max-width: 22rem;
+  margin-left: auto;
+}
+
+.order-breakdown > .totals {
+  max-width: 22rem;
+  margin-left: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+}
+
+.category {
+  display: block;
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.status {
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+}
+
+.status-pending {
+  background: #fff4d6;
+  color: #7a4d00;
+}
+
+.status-notified {
+  background: #dcf5e3;
+  color: var(--success);
+}
+
+.line-items .discount-list li {
+  justify-content: flex-start;
+}

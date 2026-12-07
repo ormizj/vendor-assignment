@@ -1429,6 +1429,9 @@ between requests, as many storefronts do, or receives it complete.
 | Total for this cart | **2** | at least 5 |
 | Server state before the order | none | `carts` and `cart_lines` tables, plus an anonymous cart token (there is no login, D-07), its expiry and cleanup |
 
+**Since D-44** the cart also asks for a quote after each pause in editing. Quotes write nothing, and a
+stored cart would need the same reads to show its prices, so the comparison above still holds.
+
 **Real-world precedent:**
 - **Sent whole:** Stripe Checkout Sessions and Stripe's invoice previews (`invoices/create_preview`) take
   every line item in one request. Shopify's Admin API `draftOrderCalculate` prices a complete set of line
@@ -1556,6 +1559,60 @@ after a reload or from a shared link".
   path with `index.html`. Vite's dev and preview servers already do; a production host would be configured
   the same way.
 
+## D-44: The cart is priced live by the server, after a pause in editing
+**Decision:**
+- **When it asks:** the cart asks for `POST /api/cart/quote` 300 ms after the last change to its lines or
+  its customer. Several quick changes give one request.
+- **Stale requests** are aborted. A slow response for an older cart can never replace a newer one
+  (`useRequest`, D-42).
+- **While a new quote loads,** the previous figures stay on screen, dimmed, under "Updating prices…".
+  `aria-live` announces the change.
+- **Each line** shows the vendor, unit price, labelled discounts and line total from the quote. The cart
+  shows the quote's subtotal, its discount summary (D-33) and its total.
+- **No quote** is requested until a customer is chosen (D-46) and the cart has a line. Until then a line
+  shows the catalogue's vendor and unit price only, with no totals, because the SPA doesn't multiply.
+- **The review page** asks for a fresh quote with no delay each time it opens, and shows that one.
+- **No "prices changed" notice** between the quote and the order. Nothing in the API changes an offer
+  (D-17). The order screen shows the order as placed, which is the record.
+
+**Context:** Frontend 3 asks the SPA to "display the selected vendor/price and applicable discounts", and
+Frontend 4 asks for a review before submitting. The SPA may not calculate prices (D-09), so any figure the
+cart shows has to come from a quote. The user chose live pricing in the cart over pricing only at the
+review.
+
+**Worked example** (Dana builds the reference cart in the browser: choose the customer, add 3 products,
+type 3 quantities, then open the review):
+| | Live, after a 300 ms pause (chosen) | Live on every change | Only at review |
+|---|---|---|---|
+| Quote requests while shopping | 4, measured (one per pause) | 6 or more (typing "12" is two changes) | 0 |
+| Quote requests at review | 1 | 1 | 1 |
+| When "Electronics −10%" and $287.85 first appear | in the cart, while editing | in the cart, while editing | only on the review page |
+
+**Real-world precedent:**
+- Shopify's cart page and Amazon's cart recalculate the totals on the server each time a quantity changes,
+  without leaving the cart.
+- Waiting for a pause before sending input-driven requests is the usual debounce pattern, as in
+  search-as-you-type.
+
+**Options considered:**
+- a live quote after a pause (chosen)
+- a live quote on every change
+- a quote only on the review page
+
+**Why:**
+- The customer sees the discount engine at work while choosing quantities, which is what Task 4 is about.
+  Ten packs of pens show "10+ units −5%", and choosing Dana adds "Loyal customer −5%".
+- Every figure still comes from the server, through the same endpoint the review uses.
+- The pause keeps typing from sending a request per keystroke, and aborting keeps responses that arrive out
+  of order harmless.
+
+**Trade-offs:**
+- **More requests than pricing only at review,** about one per pause. Quotes write nothing.
+- **Briefly stale figures.** For about 300 ms plus the request, the figures belong to the previous cart.
+  They are dimmed and marked "Updating prices…".
+- **Two copies of the price on screen.** The cart and the review page each ask for their own quote. They
+  can't disagree for the same cart, because both come from the same pipeline.
+
 ## D-45: The cart is saved in `localStorage`
 **Decision:**
 - **What is saved:** the cart reducer's whole state, under the key `vendor-assignment.cart.v1`.
@@ -1636,3 +1693,50 @@ who is buying. Making the choice explicit shows a reviewer where the loyalty dis
 Noah New and then Dana Loyal moves the total from 30300 to 28785.
 
 **Trade-offs:** One extra click before the first price. The customer list is loaded once per page load.
+
+## D-47: Where API errors appear, and the limits the inputs enforce
+**Decision:** The SPA shows the API's own messages. They are Laravel's English validation messages, such
+as "The product has no available offer.", and the SPA adds only a short heading such as "This cart can't
+be ordered yet." Where each message appears depends on its field:
+| The API reports | Example | Where it appears |
+|---|---|---|
+| `items.N.*` (422) | `items.1.product_id`: "The product has no available offer." | next to cart line N; the lines are sent in cart order, so position N is line N |
+| `items` (422) | "The order subtotal must not exceed $999,999.99." (D-28) | at the foot of the cart, and on the review page |
+| `customer_id` (422) | an unknown customer | at the foot of the cart |
+| no response (status 0) | "Could not reach the server. …" | where the request was made, with Retry |
+| 5xx, or a body that isn't JSON | "The server had a problem. Please try again." | the same, with Retry |
+
+The cart's "Review order" link is hidden while the cart has a 422. The review page shows the messages with
+a link back to the cart, where they appear next to their lines.
+
+**The inputs enforce the API's limits:**
+- A quantity is a whole number from 1 to 9999 (D-21). The − button stops at 1, and + stops at 9999.
+- While a typed value is invalid, it stays in the field with "Enter a whole number from 1 to 9999.". It is
+  never sent, and leaving the field puts the last valid quantity back.
+- Removing a line takes the Remove button. Quantity 0 doesn't remove it (`60-react.md`).
+- A cart stops at 500 lines (D-34), and adding an existing product adds to its line (D-14).
+
+The server stays the authority. These checks only keep the SPA from sending a cart it knows is invalid. A
+cart loaded from storage is checked again by the API.
+
+**Context:** `60-react.md` asks for 422 errors "next to the relevant line where possible" and for
+"loading, error and empty states" with a retry. The API names a line's error by its position in the request
+(`items.1.product_id`), and errors about the cart as a whole by `items`.
+
+**Real-world precedent:** Laravel's validation errors are keyed by the request's field path, so each error
+can be shown beside the field it names. Shopify's cart page shows a line's problem (sold out, a quantity
+limit) on that line. Browsers do the same for `<input min max>`: a value out of range is flagged, not sent.
+
+**Options considered:**
+| Option | Verdict |
+|---|---|
+| **Errors by field, the API's messages (chosen)** | A message appears where it can be fixed, and the SPA has no copy of the validation rules |
+| One banner with every message | Simple, but "items.1.product_id" means nothing to a customer looking at named lines |
+| The SPA's own wording for each error | Friendlier, but a second list of messages that drifts from the API's |
+
+**Why:** A message next to its line says which product to change. Keeping the API's words means a new
+validation rule needs no frontend change.
+
+**Trade-offs:** Laravel's default wording for a line's field reads "The items.1.quantity field …" for the
+rare errors the inputs can't prevent. The quantity limits are written twice: in the FormRequest and in the
+cart (`MIN_QUANTITY`, `MAX_QUANTITY`, `MAX_LINES`).

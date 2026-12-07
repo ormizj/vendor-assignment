@@ -1,0 +1,147 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, api } from '../../api/client'
+import type { Quote } from '../../api/types'
+import { customers, products, referenceCart, referenceQuote } from '../../test/fixtures'
+import { renderApp, storeCart } from '../../test/renderApp'
+
+beforeEach(() => {
+  vi.spyOn(api, 'getProducts').mockResolvedValue(products)
+  vi.spyOn(api, 'getCustomers').mockResolvedValue(customers)
+})
+
+function storeReferenceCart(customerId: number | null = 1) {
+  storeCart({ ...referenceCart, customer_id: customerId, checkout_key: null })
+}
+
+function cartLine(name: string) {
+  const cart = screen.getByRole('region', { name: 'Cart' })
+  return within(cart)
+    .getAllByRole('listitem')
+    .find((item) => item.querySelector('.cart-line-name')?.textContent === name)!
+}
+
+describe('the priced cart', () => {
+  it('asks for a customer before it asks the server for prices', async () => {
+    const quoteCart = vi.spyOn(api, 'quoteCart')
+    storeReferenceCart(null)
+    renderApp()
+
+    expect(
+      await screen.findByText('Choose a customer to see your prices and discounts.'),
+    ).toBeInTheDocument()
+    expect(quoteCart).not.toHaveBeenCalled()
+  })
+
+  it('sends the whole cart, in cart order, for the chosen customer', async () => {
+    const quoteCart = vi.spyOn(api, 'quoteCart').mockResolvedValue(referenceQuote)
+    storeReferenceCart()
+    renderApp()
+
+    await waitFor(() => expect(quoteCart).toHaveBeenCalled())
+    expect(quoteCart.mock.calls[0]![0]).toEqual(referenceCart)
+  })
+
+  it("shows each line's vendor, unit price, discounts and total from the quote", async () => {
+    vi.spyOn(api, 'quoteCart').mockResolvedValue(referenceQuote)
+    storeReferenceCart()
+    renderApp()
+
+    await screen.findByText('Total')
+    const cable = cartLine('USB-C cable')
+
+    expect(within(cable).getByText(/Vendor A/)).toHaveTextContent('Vendor A · $10.00 each')
+    expect(within(cable).getByText('Electronics −10%').parentElement).toHaveTextContent('−$12.00')
+    expect(within(cable).getByText('Loyal customer −5%').parentElement).toHaveTextContent('−$5.40')
+    expect(within(cable).getByText(/Line total/)).toHaveTextContent('$102.60')
+
+    const summary = screen.getByRole('region', { name: 'Cart' }).querySelector('.totals')!
+    expect(within(summary as HTMLElement).getByText('Subtotal').nextSibling).toHaveTextContent(
+      '$335.00',
+    )
+    expect(within(summary as HTMLElement).getByText('Total').nextSibling).toHaveTextContent(
+      '$287.85',
+    )
+    expect(screen.getByRole('link', { name: 'Review order' })).toHaveAttribute('href', '/review')
+  })
+
+  it('shows the figures exactly as the server sent them, without recomputing any', async () => {
+    // Deliberately inconsistent: nothing here adds up, so a UI that recalculated would show other numbers.
+    const odd: Quote = { ...referenceQuote, subtotal: 111, discount_total: 22, total: 12345 }
+    vi.spyOn(api, 'quoteCart').mockResolvedValue(odd)
+    storeReferenceCart()
+    renderApp()
+
+    const total = await screen.findByText('Total')
+    expect(total.nextSibling).toHaveTextContent('$123.45')
+    expect(screen.getByText('Subtotal').nextSibling).toHaveTextContent('$1.11')
+  })
+
+  it('prices the cart again after a quantity change', async () => {
+    const quoteCart = vi.spyOn(api, 'quoteCart').mockResolvedValue(referenceQuote)
+    storeReferenceCart()
+    const { user } = renderApp()
+    await screen.findByText('Total')
+
+    await user.click(screen.getByRole('button', { name: 'Increase quantity of Notebook' }))
+
+    await waitFor(() =>
+      expect(quoteCart).toHaveBeenLastCalledWith(
+        {
+          customer_id: 1,
+          items: [
+            { product_id: 3, quantity: 12 },
+            { product_id: 1, quantity: 2 },
+            { product_id: 2, quantity: 4 },
+          ],
+        },
+        expect.any(AbortSignal),
+      ),
+    )
+  })
+
+  it('shows a 422 next to the line it names', async () => {
+    vi.spyOn(api, 'quoteCart').mockRejectedValue(
+      new ApiError(422, 'The product has no available offer.', {
+        'items.1.product_id': ['The product has no available offer.'],
+      }),
+    )
+    storeReferenceCart()
+    renderApp()
+
+    await screen.findByText("This cart can't be ordered yet.")
+
+    expect(
+      within(cartLine('Headphones')).getByText('The product has no available offer.'),
+    ).toBeInTheDocument()
+    expect(
+      within(cartLine('USB-C cable')).queryByText(/no available offer/),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Review order' })).not.toBeInTheDocument()
+  })
+
+  it('shows a 422 about the whole cart at the cart level', async () => {
+    vi.spyOn(api, 'quoteCart').mockRejectedValue(
+      new ApiError(422, 'The order subtotal must not exceed $999,999.99.', {
+        items: ['The order subtotal must not exceed $999,999.99.'],
+      }),
+    )
+    storeReferenceCart()
+    renderApp()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The order subtotal must not exceed $999,999.99.')
+  })
+
+  it('offers a retry when the quote fails for another reason', async () => {
+    vi.spyOn(api, 'quoteCart')
+      .mockRejectedValueOnce(new ApiError(0, 'Could not reach the server.'))
+      .mockResolvedValueOnce(referenceQuote)
+    storeReferenceCart()
+    const { user } = renderApp()
+
+    await user.click(await screen.findByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByText('Total')).toBeInTheDocument()
+  })
+})

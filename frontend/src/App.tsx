@@ -3,6 +3,7 @@ import { NotFoundPage } from './components/NotFoundPage'
 import { CartProvider } from './features/cart/CartProvider'
 import { CustomerPicker } from './features/checkout/CustomerPicker'
 import { CustomersProvider } from './features/checkout/CustomersProvider'
+import { ReviewPage } from './features/checkout/ReviewPage'
 import { ShopPage } from './features/products/ShopPage'
 
 /** The providers, the header and the routes (ASSESSMENTS.md D-43). The router is supplied by main.tsx. */
@@ -19,6 +20,7 @@ export default function App() {
         <main className="site-main">
           <Routes>
             <Route path="/" element={<ShopPage />} />
+            <Route path="/review" element={<ReviewPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </main>

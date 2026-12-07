@@ -1,0 +1,78 @@
+import { Link } from 'react-router'
+import { EmptyState } from '../../components/EmptyState'
+import { ErrorMessage } from '../../components/ErrorMessage'
+import { OrderBreakdown } from '../../components/OrderBreakdown'
+import { PageHeading } from '../../components/PageHeading'
+import { Spinner } from '../../components/Spinner'
+import { useCart } from '../cart/useCart'
+import { useChosenCustomer, useCustomers } from './useCustomers'
+import { quoteInput, useQuote } from './useQuote'
+
+/**
+ * Frontend 4: the order as the server will price it, grouped by vendor, before it is placed. The page
+ * asks for a fresh quote when it opens, so it never shows figures the cart computed earlier (D-44).
+ */
+export function ReviewPage() {
+  const { cart } = useCart()
+  const customer = useChosenCustomer()
+  const customers = useCustomers()
+  const quote = useQuote(quoteInput(cart, customer), 0)
+
+  return (
+    <div className="review-page">
+      <PageHeading>Review your order</PageHeading>
+      {content()}
+    </div>
+  )
+
+  function content() {
+    if (cart.items.length === 0) {
+      return (
+        <EmptyState>
+          Your cart is empty. <Link to="/">Go to the shop</Link>
+        </EmptyState>
+      )
+    }
+
+    if (customer === null) {
+      if (customers.data === undefined && customers.isLoading) {
+        return <Spinner label="Loading customers…" />
+      }
+      return <p className="prompt">Choose a customer above to see your prices and discounts.</p>
+    }
+
+    if (quote.error !== undefined) {
+      return (
+        <>
+          <ErrorMessage
+            error={quote.error}
+            title={
+              quote.error.status === 422
+                ? "This cart can't be ordered yet."
+                : "Couldn't price your order."
+            }
+            onRetry={quote.error.status === 422 ? undefined : quote.reload}
+          />
+          <p>
+            <Link to="/">Back to the cart</Link>
+          </p>
+        </>
+      )
+    }
+
+    if (quote.data === undefined) return <Spinner label="Pricing your order…" />
+
+    return (
+      <>
+        <p>
+          Ordering as <strong>{quote.data.customer.name}</strong>. Prices, discounts and totals are
+          calculated by the server.
+        </p>
+        <OrderBreakdown quote={quote.data} isUpdating={quote.isLoading} />
+        <p>
+          <Link to="/">Back to the cart</Link>
+        </p>
+      </>
+    )
+  }
+}
