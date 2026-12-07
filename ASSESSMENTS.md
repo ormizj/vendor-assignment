@@ -208,6 +208,13 @@ list the failures with `php artisan queue:failed` and rerun them with `php artis
 idempotency check makes a retry safe. The job has no `failed()` hook, because a simulated notification has
 no one to alert.
 
+**How "after commit" is enforced:** by `->afterCommit()` on the one dispatch call, in `OrderPlacer`, inside
+the transaction. `config/queue.php` keeps `after_commit => false`, and the job doesn't implement
+`ShouldQueueAfterCommit`. `40-jobs-queue.md` allows either way. The call site was chosen because the
+guarantee is then visible next to the `DB::transaction()` it depends on, and there is only one dispatch site.
+`PlaceOrderTransactionTest` fails if it is removed. The alternative, marking the job itself, would also cover
+a dispatch site added later; that is the better choice once there is a second one.
+
 **Trade-offs:** The reviewer has to run `php artisan queue:work` to see the log lines. The README says so. A
 crash at exactly the wrong moment can log one notification twice.
 
@@ -306,7 +313,10 @@ is why the builders are reserved for well-scoped tasks.
   were removed too.
 
 **Kept from the skeleton:** the `users`, `password_reset_tokens` and `sessions` tables, the `User` model and
-the `/up` health route. They are framework defaults that nothing in the domain calls. `customers` is its own
+the `/up` health route. Also kept, unused: the `inspire` console command, the dev packages `laravel/pail`,
+`laravel/pao`, `laravel/tinker` and `pestphp/pest-plugin-drift`, the `name` and `description` in
+`composer.json`, and its `setup`, `dev` and `test` scripts. `composer setup` doesn't seed the database, so the
+README's steps are the supported setup. They are framework defaults that nothing in the domain calls. `customers` is its own
 table, because there is no authentication (D-07). Removing the auth scaffolding would touch framework config
 for no gain in a project without login.
 
@@ -551,6 +561,12 @@ nothing that doesn't trace), or as recording the same fact twice.
 - With no payment or fulfilment in scope, an order status would have one value forever.
 - Nothing reads an email.
 - One flag means the job's idempotency check can never disagree with another column.
+
+**Timestamps:** only the tables whose rows change or are placed keep `created_at` and `updated_at`:
+`orders` (`placed_at`), `sub_orders` (when the vendor was notified) and the skeleton's `users`. The
+catalogue (`vendors`, `categories`, `products`), `vendor_offers` (it has its own `price_changed_at`, D-35),
+`order_items` and `order_item_discounts` (written once, with their order) use `#[WithoutTimestamps]`, as
+`customers` does.
 
 **Trade-offs:** Adding a lifecycle later, such as payment or shipping, adds an `OrderStatus` enum and a
 column. That is a migration and a cast, with no pipeline change.
@@ -1258,4 +1274,42 @@ history.
 **Trade-offs:** The orders are dated against the seed time, so their "21 days ago" moves with each reseed. If
 a seeded price changes, this table must change with it. Seeding still needs Faker (a dev dependency),
 because the factories fill their other columns with it.
+
+## D-40: Smaller API and schema conventions
+These choices are visible in the code but small enough to share one entry. Each is a default kept on
+purpose.
+
+**Deleting a referenced row is refused.** Every foreign key uses Laravel's default, which restricts the
+delete (SQLite enforces foreign keys by default, `DB_FOREIGN_KEYS=true`). So a product, vendor or customer
+that appears in any order can't be deleted.
+- **Why:** nothing in the assignment deletes anything, and a cascade would erase order history. Retiring a
+  product is already possible without a delete: remove its offers, and it is listed with `best_offer: null`
+  and can't be ordered (D-26).
+- **Alternative:** `nullOnDelete()` on `order_items.product_id` and `vendor_id`. The snapshots (D-29) would
+  keep a past order readable. It would also make every reader handle a missing product id, for a delete no
+  endpoint performs.
+
+**Discount labels are English text built by the server.** For example `Electronics −10%`, `10+ units −5%`
+and `Loyal customer −5%`. The "−" is the minus sign, U+2212, not a hyphen.
+- **Why:** labels are stored with each discount as a snapshot (D-29), and the SPA shows them as they are
+  (D-33). Localisation is out of scope (`00-mission.md`).
+- **Trade-off:** Laravel's `JsonResponse` escapes non-ASCII characters by default, so the raw JSON reads
+  `"Electronics \u221210%"`. Any JSON parser turns it back into `−`, so only someone reading raw `curl`
+  output sees the escape.
+
+**A 201 carries no `Location` header.** `POST /api/orders` returns the whole order in the body, with its
+`id`, and `GET /api/orders/{id}` is the documented way to read it again.
+- **Why:** RFC 9110 lets a 201 identify the new resource through `Location`, but it doesn't require it. The
+  SPA reads the id from the body.
+- **Adding it later:** one `->header('Location', …)` in `OrderController::store` and a test assertion.
+
+**Stack traces appear locally.** `.env.example` sets `APP_ENV=local` and `APP_DEBUG=true`, Laravel's own
+defaults.
+- **What debug mode adds:** any error the framework renders gets `exception`, `file`, `line` and `trace`
+  keys. That covers a 500, and a 404 for an unknown route such as `/api/nope` or `/api/orders/abc`.
+- **What it doesn't change:** the bodies the app builds itself are the same in both modes. A 422 is
+  `{message, errors}`, and an unknown order id is `{"message": "Order not found."}` (D-36).
+- **In production:** `APP_DEBUG=false` reduces a 500 to `{"message": "Server Error"}`, and a route 404 to
+  its message alone. That is what `70-api-contract.md` means by "never leaks a stack trace (`APP_DEBUG=false`
+  outside local)".
 
