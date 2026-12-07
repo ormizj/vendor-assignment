@@ -41,6 +41,8 @@ The reasoning behind each decision is in `ASSESSMENTS.md`.
 - **Loyalty:** defined only by the `Customer::is_loyal` accessor (currently 3 or more orders).
 - **Orders:** one order, one sub-order per vendor, and price snapshots on the items, all in one transaction.
   `NotifyVendorJob` runs per sub-order after commit and logs to `storage/logs/laravel.log`.
+- **Idempotency:** `POST /api/orders` takes an optional `Idempotency-Key`. A repeat with the same cart
+  replays the first order; the same key with a different cart is a 422.
 
 ## Commands
 | | Backend (`cd backend`) | Frontend (`cd frontend`) |

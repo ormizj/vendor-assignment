@@ -51,9 +51,9 @@ sequenceDiagram
     participant DB as Database
     participant J as NotifyVendorJob
 
-    SPA->>C: POST /api/orders {customer_id, items}
+    SPA->>C: POST /api/orders {customer_id, items}, optional Idempotency-Key
     Note over C: CartRequest validates first (422 on failure)
-    C->>A: handle(CartInput)
+    C->>A: handle(CartInput, key)
     A->>Q: handle(CartInput)
     Q->>DB: load customer withCount(orders)
     Q->>P: resolve(CartInput)
@@ -64,19 +64,20 @@ sequenceDiagram
     Q->>G: group(quoted lines)
     G-->>Q: list of QuotedSubOrder
     Q-->>A: Quote
-    A->>O: place(Quote)
+    A->>O: place(Quote, ?IdempotencyKey)
     O->>DB: BEGIN, insert order, sub_orders, items, discounts
+    Note over O,DB: with a key, the order is inserted with createOrFirst; a key already held returns that order (a replay) and nothing is written
     O->>J: dispatch per sub-order, afterCommit
     O->>DB: COMMIT
     Note over O,J: jobs are queued only after the commit succeeds
     O-->>A: Order
-    A-->>C: Order with relations eager-loaded
-    C-->>SPA: 201 OrderResource
+    A-->>C: PlacedOrder (the order with relations eager-loaded, and whether it is a replay)
+    C-->>SPA: 201 OrderResource (plus Idempotent-Replayed: true on a replay)
     J->>DB: queue worker runs handle()
     J->>J: Log::info Vendor notified of sub-order
 ```
 
-`POST /api/cart/quote` goes through `CartQuoteController`, which calls `QuoteCart` directly (steps 3–13)
+`POST /api/cart/quote` goes through `CartQuoteController`, which calls `QuoteCart` directly (steps 3–12)
 and returns `200` with a `QuoteResource`. It never reaches `OrderPlacer`.
 
 **Each step is a class with one public method**, injected through the container. Each cart controller calls
@@ -90,7 +91,7 @@ CartRequest ──► CartInput
                    │  DiscountEngine::apply()    → list<QuotedLine>
                    │  VendorGrouper::group()     → list<QuotedSubOrder>  → Quote
                    ▼
-      PlaceOrder ──►  OrderPlacer::place(Quote)  → Order  (DB::transaction + afterCommit jobs)
+      PlaceOrder ──►  OrderPlacer::place(Quote, ?IdempotencyKey)  → Order  (DB::transaction + afterCommit jobs; D-38)
 ```
 
 ---
@@ -117,7 +118,7 @@ erDiagram
 | `products` | `id`, `category_id`, `name` | FK |
 | `vendor_offers` | `id`, `product_id`, `vendor_id`, `price`, `price_changed_at` (when the price was last set; `VendorOfferObserver` restarts it on a price change, D-35) | FKs; `unique(product_id, vendor_id)`; `index(product_id, price, price_changed_at)` for the lowest-price lookup in tie-break order |
 | `customers` | `id`, `name` | |
-| `orders` | `id`, `customer_id`, `currency`, `subtotal`, `discount_total`, `total`, timestamps | FK |
+| `orders` | `id`, `customer_id`, `currency`, `subtotal`, `discount_total`, `total`, `idempotency_key` and `idempotency_fingerprint` (both nullable, D-38), timestamps | FK; `unique(idempotency_key)`, the lock that keeps a repeated key to one order |
 | `sub_orders` | `id`, `order_id`, `vendor_id`, `vendor_name`, `status`, `subtotal`, `discount_total`, `total`, timestamps | FKs; `unique(order_id, vendor_id)`: one sub-order per vendor per order |
 | `order_items` | `id`, `sub_order_id`, `product_id`, `product_name`, `category_slug`, `category_name`, `vendor_id`, `quantity`, `unit_price`, `line_subtotal`, `discount_total`, `line_total` | FKs. These are **price and name snapshots** (D-04, D-29); `sub_orders.vendor_name` is one too |
 | `order_item_discounts` | `id`, `order_item_id`, `rule_key`, `label`, `scope`, `amount` | FK |
@@ -158,7 +159,8 @@ is that order's only sub-order.
 backend/app/
 ├── Http/
 │   ├── Controllers/        ProductController, CustomerController, CartQuoteController, OrderController
-│   ├── Requests/           CartRequest (shared by quote and order) → toCartInput()
+│   ├── Requests/           CartRequest (shared by quote and order) → toCartInput();
+│   │                       PlaceOrderRequest (the cart plus the Idempotency-Key header)
 │   └── Resources/          ProductResource, CustomerResource, QuoteResource, OrderResource,
 │                           SubOrderResource, OrderItemResource, AppliedDiscountResource
 ├── Actions/                QuoteCart (price → discount → group), PlaceOrder (quote → persist → load);
@@ -169,7 +171,8 @@ backend/app/
 │   ├── DiscountSummary.php  the order-level summary, shared by the quote and the placed order
 │   ├── BasisPoints.php      label text only: 1000 → "10%"
 │   └── Rules/              QuantityThresholdDiscountRule, CategoryDiscountRule, LoyaltyCustomerDiscountRule
-├── Data/                   readonly DTOs: CartInput, CartLine, PricedLine, Quote, QuotedSubOrder, QuotedLine
+├── Data/                   readonly DTOs: CartInput, CartLine, PricedLine, Quote, QuotedSubOrder, QuotedLine,
+│                           IdempotencyKey, PlacedOrder
 ├── Enums/                  SubOrderStatus, DiscountScope
 ├── Rules/HasAvailableOffer.php  validation: the product has at least one offer (D-26)
 ├── Support/Money.php       the only rounding and allocation code
@@ -206,7 +209,13 @@ Examples:
 
 `toCartInput()` returns `CartInput { int $customerId; list<CartLine> $lines }`, where
 `CartLine { int $productId; int $quantity }` keeps the cart order. Everything after this point works
-with typed DTOs, never with the request array.
+with typed DTOs, never with the request array. `CartInput::fingerprint()` hashes the customer and the lines,
+in cart order, for the idempotency check (§5.5).
+
+**`POST /api/orders` only:** `PlaceOrderRequest` extends `CartRequest` with the optional `Idempotency-Key`
+header. It is validated under `idempotency_key` as `nullable`, `string`, `max:255` (Stripe's limit), so a
+longer key gets `"idempotency_key": ["The Idempotency-Key header field must not be greater than 255
+characters."]`. An empty header counts as no key. A key in the body is never read (D-38).
 
 ### 5.2 `PriceResolver::resolve(CartInput): list<PricedLine>`
 - **One offer query** for every cart product, with no per-product queries: `VendorOffer::whereIn('product_id', …)`
@@ -273,9 +282,13 @@ that the grading point has its own class and its own test (D-20).
   `Quote::fromSubOrders()`). Every total is a sum of the level below it, so
   `order = Σ sub-orders = Σ lines` holds by construction.
 
-### 5.5 `OrderPlacer::place(Quote): Order`
+### 5.5 `OrderPlacer::place(Quote, ?IdempotencyKey): Order`
 Inside a single `DB::transaction()`:
-1. Create the `Order`: `customer_id`, `currency = USD`, and the quote totals.
+1. Create the `Order`: `customer_id`, `currency = USD`, and the quote totals. With an Idempotency-Key, the
+   insert is `Order::createOrFirst(['idempotency_key' => …], …)`, which also stores the cart's fingerprint. If
+   an order already holds the key, the unique index rejects the insert (inside a savepoint) and that order is
+   returned as it is. It isn't `wasRecentlyCreated`, so steps 2 and 3 are skipped: a replay writes nothing
+   and queues no job (D-38).
 2. For each `QuotedSubOrder`, create a `SubOrder` (`status = Pending`), its `OrderItem` snapshots, and each
    item's `OrderItemDiscount` rows.
 3. Call `NotifyVendorJob::dispatch($subOrder)->afterCommit()` for each sub-order. The jobs are queued only
@@ -293,6 +306,24 @@ product or moving it to another category never rewrites a past order.
 
 **Prices are recalculated at placement (D-17).** The order runs the pipeline against live offers. It never
 trusts numbers from the client or from an earlier quote.
+
+**Idempotency-Key (D-38).** `PlaceOrder::handle(CartInput, ?string $key): PlacedOrder` passes the key and
+`CartInput::fingerprint()` to `OrderPlacer`. When the order comes back as a replay:
+- If its stored fingerprint differs, the key was reused for another cart. That is a 422 on
+  `idempotency_key`: "This Idempotency-Key was already used with a different cart."
+- If it matches, the stored order is returned as it is, and `PlacedOrder::$replayed` is true. Its
+  amounts are the stored ones, not the new quote's.
+
+The repeat still goes through `PlaceOrderRequest` and `QuoteCart` before the key is looked up. So a replay
+of a cart that has since become invalid gets that 422 instead of the stored order. For example, a product
+may have lost its last offer, or a price rise may have pushed the subtotal over the cap. The new quote is
+otherwise discarded (D-38, trade-offs).
+
+`OrderController` answers 201 either way and adds `Idempotent-Replayed: true` to a replay. A concurrent
+repeat takes the same path as a sequential one. Its insert blocks until the first commits (on the index entry
+in MySQL or PostgreSQL, on the write lock in SQLite), then fails on the unique index and finds that order.
+This is reasoning, not a test: the suite sends one request at a time. If the first request rolls back, its key is never stored, so a retry with the
+same key places the order. The quote endpoint ignores the header.
 
 ### 5.6 `NotifyVendorJob`
 - `implements ShouldQueue`, with `Queueable` and `SerializesModels`. Its constructor takes the `SubOrder`.
@@ -511,7 +542,7 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
 
 | Status | When | Source |
 |---|---|---|
-| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, an id or quantity that isn't a JSON integer (`"12"`, `12.0`, `true`; D-37), `items` empty, not a list (D-37) or over 500 lines (D-34), unknown `customer_id`; a subtotal over $999,999.99 on `items` (D-28) | `CartRequest`, using Laravel's standard `{message, errors}` shape |
+| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, an id or quantity that isn't a JSON integer (`"12"`, `12.0`, `true`; D-37), `items` empty, not a list (D-37) or over 500 lines (D-34), unknown `customer_id`; a subtotal over $999,999.99 on `items` (D-28); an `Idempotency-Key` over 255 characters, or reused with a different cart (D-38) | `CartRequest`, `PlaceOrderRequest`, `PlaceOrder`, using Laravel's standard `{message, errors}` shape |
 | 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, `whereNumber('order')`; JSON rendering in `bootstrap/app.php` |
 | 500 | An unexpected failure. The transaction rolls back and no job is queued | `APP_DEBUG=false` outside local, so no stack trace leaks |
 
@@ -549,6 +580,7 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); all three rule types in one order, with quantity and category each winning a line and a leftover loyalty cent (13062 / 4512 / 8550); the quantity threshold at 9 / 10 / 11 units; a leftover cent split across vendor sub-orders; price and name snapshots; loyalty from prior orders only |
 | `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset, including a string, float or boolean where an integer belongs and `items` sent as an object (D-37); every copy of a repeated id is flagged; the line cap (500 lines pass the count, 501 are rejected on `items`); the subtotal cap at $999,999.99 and one cent over |
 | `tests/Feature/Orders/QuoteCartTest.php` | the quote matches the placed order exactly and writes no rows |
+| `tests/Feature/Orders/IdempotencyKeyTest.php` | the same key twice gives one order, two jobs and a replay marked `Idempotent-Replayed`; a replay returns the stored totals after a price change; a key reused with another cart is a 422 that writes nothing; no key, or different keys, give separate orders; a blank key is no key; 255 characters pass and 256 fail; a key in the body is ignored; a rolled-back placement leaves the key free for a retry; the quote ignores the header (D-38) |
 | `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way writes nothing and notifies nobody, which fails without `afterCommit()` or without the transaction |
 | `tests/Feature/Orders/ShowOrderTest.php` | the order shape; a JSON 404 "Order not found." for an unknown id |
 | `tests/Feature/CatalogTest.php` | products with their best offer (including `null`); customers with `orders_count` and `is_loyal` |

@@ -13,9 +13,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * The customer's main order. Money columns are integer cents.
+ * The customer's main order. Money columns are integer cents. An order placed with an Idempotency-Key keeps
+ * the key and its cart's fingerprint (ASSESSMENTS.md D-38).
  */
-#[Fillable(['customer_id', 'currency', 'subtotal', 'discount_total', 'total'])]
+#[Fillable(['customer_id', 'currency', 'subtotal', 'discount_total', 'total', 'idempotency_key', 'idempotency_fingerprint'])]
 class Order extends Model
 {
     /** @use HasFactory<OrderFactory> */

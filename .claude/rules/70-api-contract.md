@@ -7,13 +7,27 @@ The base path is `/api`. All requests and responses are JSON.
 | GET | `/api/products` | Products, each with its category and best offer (vendor, unit price) |
 | GET | `/api/customers` | Seeded customers for the picker, including `is_loyal` |
 | POST | `/api/cart/quote` | A dry run of the full pricing pipeline. Persists nothing. |
-| POST | `/api/orders` | Place the order. Returns 201 with the created order. |
+| POST | `/api/orders` | Place the order. Returns 201 with the created order. Takes an optional `Idempotency-Key` header (below). |
 | GET | `/api/orders/{id}` | An order with its sub-orders, items and applied discounts |
 
 The request body for both `/api/cart/quote` and `/api/orders`:
 ```json
 { "customer_id": 1, "items": [ { "product_id": 3, "quantity": 12 } ] }
 ```
+
+## Idempotency (`POST /api/orders`, ASSESSMENTS.md D-38)
+- **Header:** `Idempotency-Key: <any string up to 255 characters>`, for example a UUID v4. It is optional. A
+  missing or empty header means every request places a new order. A key in the body is ignored.
+- **The same key with the same cart** (the same `customer_id`, and the same lines in the same order) returns
+  `201` with the order the key first placed, read from the database, and the header
+  `Idempotent-Replayed: true`. Nothing is written, nothing is queued, and the amounts are the stored ones.
+  The repeat is still validated and priced first, though. If the cart is no longer valid, for example a
+  product lost its last offer, the repeat gets that 422, not the stored order.
+- **The same key with a different cart** is a `422` on `idempotency_key`: "This Idempotency-Key was already
+  used with a different cart."
+- A request that fails before its order commits (any 422, or a 500 during placement) stores no key, so it
+  can be retried with the same key. Once the order has committed, a retry with the key replays it.
+- `POST /api/cart/quote` ignores the header, because it writes nothing.
 
 ## Conventions
 - **Keys are snake_case.** The frontend's TypeScript types use the same keys, with no renaming layer.
@@ -34,6 +48,8 @@ The request body for both `/api/cart/quote` and `/api/orders`:
       ("… must be an integer.", D-37)
     - a cart whose subtotal is over $999,999.99, which gets 422 on `items`: "The order subtotal must not
       exceed $999,999.99." (D-28)
+    - on `POST /api/orders`, an `Idempotency-Key` over 255 characters, or one already used with a different
+      cart, which gets 422 on `idempotency_key` (D-38)
   - 404 for an unknown id, as `{ "message": "Order not found." }`; the model class is never named. A
     non-numeric id never matches the route, so it gets the route-not-found 404 below
   - 500 never leaks a stack trace (`APP_DEBUG=false` outside local)
@@ -65,7 +81,7 @@ A quote leaves out the *order only* keys; it doesn't send them as `null`. A work
 
 ## Change discipline
 When an endpoint changes, update all of the following **in the same commit**:
-- its FormRequest and Resource
+- its FormRequest and Resource (and any header it reads, such as `Idempotency-Key`)
 - the frontend type in `api/types.ts`
 - the feature tests
 - this file

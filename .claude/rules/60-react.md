@@ -37,6 +37,9 @@ src/
   where it makes sense, a retry.
 - **The submit button is disabled while the request is pending,** so the customer can't place an order
   twice. Show 422 validation errors next to the relevant line where possible.
+- **Send an `Idempotency-Key` with the order.** The review step makes one key with `crypto.randomUUID()`
+  and sends it with every submit attempt from that review, so retrying after a timeout or a network error
+  can't place a second order (D-38). Make a new key when the cart or the customer changes.
 - **The review step** shows each line's selected vendor, unit price, applied discounts (with labels), line
   total, vendor grouping and grand total, all taken from the quote response.
 - **After submitting,** show the created order: its id, totals, and each vendor sub-order with its items

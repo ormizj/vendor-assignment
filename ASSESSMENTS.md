@@ -385,7 +385,9 @@ which the engine never triggers, because it builds line contexts only for `Line`
 
 ## D-17: Prices are recalculated when the order is placed
 **Decision:** `POST /api/orders` always runs the full pipeline against the offers as they are at that
-moment. The client sends only `customer_id` and `items`; the API never accepts prices or an expected total.
+moment. The client sends only `customer_id` and `items`, plus an optional `Idempotency-Key` header (D-38). The API
+never accepts prices or an expected total. A repeat with the same key returns the order the key already placed;
+it isn't re-priced.
 
 **Context:** The review screen shows a quote. An offer could change between the quote and the submit.
 
@@ -460,7 +462,9 @@ the amount is the same either way.
 **Decision:**
 - **Two actions** (`app/Actions`):
   - `QuoteCart`: price → discount → group → `Quote`
-  - `PlaceOrder`: `QuoteCart` → persist → eager-load
+  - `PlaceOrder`: `QuoteCart` → persist → eager-load. Since D-38 it also takes the optional
+    Idempotency-Key, rejects a key reused with another cart (422), and returns a `PlacedOrder` (the order and
+    whether it was a replay).
 - **One service per pipeline step** (`app/Services`): `PriceResolver`, `VendorGrouper` and `OrderPlacer`.
   The discount step is `DiscountEngine` in `app/Discounts`.
 - **Each controller that runs the pipeline calls exactly one action.** A read-only endpoint with nothing to
@@ -550,6 +554,10 @@ nothing that doesn't trace), or as recording the same fact twice.
 
 **Trade-offs:** Adding a lifecycle later, such as payment or shipping, adds an `OrderStatus` enum and a
 column. That is a migration and a cast, with no pipeline change.
+
+**Since D-38:** `orders` has two more nullable columns, `idempotency_key` (unique) and
+`idempotency_fingerprint`. They record how the order was requested, not a lifecycle, so there is still no
+status column.
 
 ## D-24: Discounts round to the nearest cent, half up, with no minimum
 **Decision:** `Money::percentOf` rounds to the nearest cent, and an exact half cent rounds up
@@ -1114,3 +1122,99 @@ lets `true` or `"12"` reach pricing. A reviewer probing the API would find it.
 - `12.0` is rejected, although JSON Schema counts a number with a zero fraction as an integer. JavaScript
   never writes an integer that way, so only a hand-written or float-based client would send it.
 - Form-encoded requests, where every value is a string, are not supported. The API is JSON only (D-01).
+
+## D-38: `POST /api/orders` takes an optional `Idempotency-Key`
+**Decision:**
+- **The header.** `Idempotency-Key` is an optional header of at most 255 characters. A missing or empty
+  header places a new order every time, as before.
+- **Where the key lives.** It is stored on the order (`orders.idempotency_key`, unique), together with a
+  sha256 fingerprint of the validated cart: the customer and the lines, in cart order.
+- **The insert.** `OrderPlacer` inserts the order with Eloquent's `createOrFirst` on the key. If an order
+  already holds the key, the unique index rejects the insert and that order is returned. Nothing else is
+  written and no job is queued.
+- **Same key, same cart:** `201` with the stored order and `Idempotent-Replayed: true`.
+- **Same key, different cart:** `422` on `idempotency_key`, "This Idempotency-Key was already used with a
+  different cart."
+- **The quote endpoint** ignores the header, because it writes nothing.
+
+**Context:** The audit found that two identical submits, such as a double-click or a retry after a timeout,
+placed two orders, notified every vendor twice, and counted twice towards loyalty (D-18). The SPA's disabled
+submit button (`60-react.md`) stops a double-click. It can't stop a retry after a timeout, when the first
+request may already have committed. The user chose to implement the key rather than only document the gap.
+
+**Requirement served:** Backend 4 ("create one order with vendor sub-orders") and Task 3 (one notification
+per sub-order). A retried submit must still mean one order and one notification per vendor. Frontend 5
+(submit the order) is the caller.
+
+**How the SPA uses it** (`60-react.md`): the review step makes one key with `crypto.randomUUID()` and sends
+it with every submit attempt from that review. A change to the cart or the customer makes a new key, because
+it is a new order.
+
+**Worked example** (the seeded reference cart from Dana Loyal, who has 3 orders):
+| Two submits | No key | The same key twice | The same key, then another cart |
+|---|---|---|---|
+| First response | 201, order 4 | 201, order 4 | 201, order 4 |
+| Second response | 201, order 5 | 201, order 4, `Idempotent-Replayed: true` | 422 on `idempotency_key` |
+| Orders and jobs | 2 orders, 4 jobs | 1 order, 2 jobs | 1 order, 2 jobs |
+| Dana's `orders_count` | 3 → 5 | 3 → 4 | 3 → 4 |
+
+**Real-world precedent:**
+- **Stripe** accepts an optional `Idempotency-Key` header of up to 255 characters on `POST` requests and
+  suggests a V4 UUID. A repeat returns the first request's result. A repeat whose parameters differ from the
+  first is an error. A replayed response carries `Idempotent-Replayed: true`. Stripe prunes keys after 24
+  hours.
+- **The IETF draft** "The Idempotency-Key HTTP Header Field" (httpapi working group) answers a key reused
+  with a different payload with 422, and calls the comparison an "idempotency fingerprint".
+- **Laravel's `createOrFirst`** is the framework's own create-or-find idiom. It catches the unique-constraint
+  violation, inside a savepoint when a transaction is open, and reads the existing row.
+
+**Options considered:**
+| Option | Verdict |
+|---|---|
+| **Key on the order, unique index, `createOrFirst` (chosen)** | The key is written in the same transaction as the order, so it can't exist without one. A concurrent repeat blocks on its insert until the first commits, then hits the unique index and finds the committed order, so no "in progress" state or 409 is needed. |
+| Middleware that caches each response by key, with a lock | It replays the exact bytes and works for any endpoint. But the cache entry and the order are separate writes, it needs a lock and a 409 path, and it adds a store that has to agree with the database. |
+| A separate `idempotency_keys` table | It is general and supports expiry. It is one more table and model for a single endpoint. |
+| A required header | The IETF draft allows it. But the assignment's API takes only a cart, and a client with no key (a test, a script, a quick `curl`) keeps the plain behaviour it had before. |
+
+**Why:**
+- The unique index decides, so the guarantee holds under concurrency and needs no locking code. A blocked
+  insert waits on a different thing per database. MySQL and PostgreSQL wait on the index entry. SQLite
+  waits on its database-wide write lock, up to PDO's busy timeout. The result is the same: one order per
+  key. This is reasoning from how the databases and `createOrFirst` behave. The tests run one request at a
+  time, so they prove the sequential case only.
+- **A new migration, not an edit of `…000002`** (unlike D-29 and D-35, which edited the table they changed
+  before anything was deployed). The key is an optional feature layered on the order, so a migration of its
+  own can be rolled back alone, and the diff shows the whole schema change in one file. Either way, setup
+  runs `migrate:fresh`.
+- A replay is the same row any `GET /api/orders/{id}` returns. There is no second copy of the response to
+  keep in step.
+- A placement that fails rolls back together with its key, so retrying with the same key places the order.
+  That is the outcome a customer retrying a failed checkout wants. Stripe instead replays a request that
+  failed part-way.
+
+**Trade-offs:**
+- **Keys never expire.** Reusing a key months later still replays its order. Stripe prunes keys after 24
+  hours.
+- **A replay shows the order as it is now,** for example a sub-order that has since been `notified`, not
+  the first response byte for byte.
+- **The status is 201 even on a replay,** following Stripe, which replays the first request's status,
+  although that request created nothing.
+- **The body is validated and priced before the key is looked up.**
+  - A replay of a cart that has since become invalid gets that 422 instead of the stored order. A product
+    could have lost its last offer, or a price rise could have pushed the subtotal over the $999,999.99 cap
+    (D-28).
+  - No endpoint changes or removes an offer, so in this app that takes a change made outside the API.
+  - Every replay also runs the pricing pipeline (the customer, the offers and the discount engine) and
+    throws the result away.
+  - Looking the key up before validation and pricing would close both gaps, at the cost of a lookup step
+    ahead of the FormRequest.
+- **Keys are global, not per customer,** because there is no authentication (D-07). The fingerprint
+  includes the customer, so another customer's cart with the same key is a 422, never their order.
+- **A failure after the commit keeps the key.** If the order commits and the request then fails with a 500
+  (while reading the order back, or while pushing its jobs to the queue), a retry with the key replays the
+  committed order and queues nothing.
+  - If the job push was what failed, those vendors are never notified, and their sub-orders stay `pending`.
+    That is the same honest record as a job that ran out of retries (D-08).
+  - Without a key, the same retry would place a duplicate order.
+- **Order of lines matters.** The same lines in another order are a different fingerprint, so the repeat
+  gets 422. A real client resends the same body, so this only catches a client that rebuilt its cart.

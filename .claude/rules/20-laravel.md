@@ -42,6 +42,8 @@ paths:
   `vendor_name` (D-29). A later change to an offer or to the catalogue must never change a past order.
 - Create the Order, SubOrders and OrderItems inside **`DB::transaction()`**. Dispatch jobs **after commit**
   (see `40-jobs-queue.md`).
+- With an `Idempotency-Key`, insert the order with `createOrFirst` on the key's unique index, so a repeat,
+  even a concurrent one, finds the existing order instead of placing a second one (D-38).
 
 ## Schema
 - Every relation has a foreign key constraint, and every lookup column has an index.

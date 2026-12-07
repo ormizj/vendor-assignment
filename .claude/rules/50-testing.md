@@ -37,6 +37,11 @@ paths:
   - an empty cart, or `items` sent as an object
   - an id or quantity sent as `"12"`, `12.0` or `true` (D-37)
 - **Quote endpoint:** returns the same numbers as the placed order, and writes no rows.
+- **Idempotency-Key** (D-38):
+  - the same key twice places one order and queues one set of jobs, and the repeat is marked
+    `Idempotent-Replayed`
+  - the same key with a different cart returns 422 and writes nothing
+  - a failed placement leaves the key free for a retry
 - **The reference cart** from `30-discount-engine.md` asserts the exact cents: 28785, 11685 and 17100.
 
 **Class-level tests** (Unit or Feature, by the folder rule above; the exact files are in

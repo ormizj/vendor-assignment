@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Data\IdempotencyKey;
 use App\Data\Quote;
 use App\Discounts\AppliedDiscount;
 use App\Enums\SubOrderStatus;
@@ -15,19 +16,34 @@ use Illuminate\Support\Facades\DB;
 /**
  * Persists a quote as one order, one sub-order per vendor and item price snapshots (D-04), all in one
  * transaction. Each sub-order's NotifyVendorJob is queued only if that transaction commits (D-08).
+ *
+ * With an Idempotency-Key, the order is inserted with createOrFirst: if an order already holds the key, the
+ * unique index rejects the insert and that order is returned instead. It is not recently created, and
+ * nothing else is written or queued. A sequential repeat and a concurrent one take the same path (D-38).
  */
 final readonly class OrderPlacer
 {
-    public function place(Quote $quote): Order
+    public function place(Quote $quote, ?IdempotencyKey $idempotencyKey = null): Order
     {
-        return DB::transaction(function () use ($quote): Order {
-            $order = Order::create([
+        return DB::transaction(function () use ($quote, $idempotencyKey): Order {
+            $attributes = [
                 'customer_id' => $quote->customer->id,
                 'currency' => Money::CURRENCY,
                 'subtotal' => $quote->subtotal,
                 'discount_total' => $quote->discountTotal,
                 'total' => $quote->total,
-            ]);
+            ];
+
+            $order = $idempotencyKey === null
+                ? Order::create($attributes)
+                : Order::query()->createOrFirst(
+                    ['idempotency_key' => $idempotencyKey->key],
+                    [...$attributes, 'idempotency_fingerprint' => $idempotencyKey->fingerprint],
+                );
+
+            if (! $order->wasRecentlyCreated) {
+                return $order; // An earlier request placed it: a replay, so write and queue nothing.
+            }
 
             foreach ($quote->subOrders as $quotedSubOrder) {
                 $subOrder = $order->subOrders()->create([

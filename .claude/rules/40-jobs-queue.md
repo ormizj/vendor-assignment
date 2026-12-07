@@ -13,7 +13,8 @@ paths:
 - Set `public int $tries` and `public array $backoff` explicitly.
 - **Dispatch after commit:** dispatch inside the order transaction with `->afterCommit()`, or implement
   `ShouldQueueAfterCommit`. A job must never run for a sub-order that was rolled back.
-- Dispatch **one job per sub-order**, never one per order or one per item.
+- Dispatch **one job per sub-order**, never one per order or one per item. A replayed order (a repeated
+  `Idempotency-Key`, D-38) creates no sub-order, so it queues nothing.
 - **Simulated notification:** `Log::info('Vendor notified of sub-order', [...])` on the default stack
   channel, which writes to `storage/logs/laravel.log`. The context includes `order_id`, `sub_order_id`,
   `vendor_id`, `vendor_name`, `item_count` and `total` (in cents). Never use `echo`, `dump` or `dd`.

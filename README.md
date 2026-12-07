@@ -52,9 +52,14 @@ curl -s -X POST localhost:8000/api/cart/quote -H 'Content-Type: application/json
 
 # Place the order: 201, total 28785 cents, Vendor A 11685 and Vendor B 17100
 curl -s -X POST localhost:8000/api/orders -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -H 'Idempotency-Key: 3f1c9a7e-5b2d-4e8f-9c61-0a4b7d2e8f13' \
   -d '{"customer_id":1,"items":[{"product_id":3,"quantity":12},{"product_id":1,"quantity":2},{"product_id":2,"quantity":3}]}'
 ```
 All money is in integer cents (`28785` is $287.85).
+
+The `Idempotency-Key` header is optional. Sending the same request again with the same key returns the
+same order, with the header `Idempotent-Replayed: true`, instead of placing a second one. The same key with
+a different cart gets a 422 (ASSESSMENTS.md D-38).
 
 ### Vendor notifications
 Placing an order queues one `NotifyVendorJob` per vendor sub-order. The jobs are queued only after the
@@ -90,6 +95,7 @@ are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
 - D-31: what a quantity threshold counts
 - D-21, D-28 and D-34: the limits on a cart (9999 units per line, a $999,999.99 subtotal, 500 lines)
 - D-37: ids and quantities must be JSON integers (`"12"`, `12.0` and `true` get 422), and `items` a list
+- D-38: `POST /api/orders` takes an optional `Idempotency-Key`, so a retried submit can't place a second order
 - D-35: a price tie between vendors goes to the one that set that price first, not the lowest id
 
 ### Tests and quality checks
