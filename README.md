@@ -35,7 +35,7 @@ php artisan queue:work
 cd backend
 php artisan test
 vendor/bin/pint --test
-vendor/bin/phpstan analyse
+vendor/bin/phpstan analyse --memory-limit=1G
 ```
 
 ## Frontend

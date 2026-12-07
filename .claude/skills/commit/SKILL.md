@@ -32,7 +32,7 @@ subject-line style.
 
 Run the checks from `.claude/rules/80-workflow.md`, for each part that has changes:
 
-- backend: `php artisan test`, `vendor/bin/pint --test`, `vendor/bin/phpstan analyse`
+- backend: `php artisan test`, `vendor/bin/pint --test`, `vendor/bin/phpstan analyse --memory-limit=1G`
 - frontend: `npm run lint`, `npm run typecheck`, `npm test -- --run`, `npm run build`
 
 Do this before committing, not after. If something fails, report the output and stop: a red tree is not

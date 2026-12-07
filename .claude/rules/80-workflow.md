@@ -5,7 +5,7 @@ Run these checks for every part you changed. Report the actual result; never cla
 
 | Part | Commands |
 |---|---|
-| backend | `php artisan test`, `vendor/bin/pint --test`, `vendor/bin/phpstan analyse` |
+| backend | `php artisan test`, `vendor/bin/pint --test`, `vendor/bin/phpstan analyse --memory-limit=1G` |
 | frontend | `npm run lint`, `npm run typecheck`, `npm test -- --run`, `npm run build` |
 
 - After any UI change, smoke-test the full flow in a browser with the **Playwright MCP**: products → cart →

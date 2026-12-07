@@ -39,7 +39,7 @@ recommendation. If you do make a choice that a reviewer might question, draft th
 (next `D-NN`) as part of your change.
 
 ## Done means
-Run, in `backend/`: `php artisan test`, `vendor/bin/pint --test` and `vendor/bin/phpstan analyse`. Report
+Run, in `backend/`: `php artisan test`, `vendor/bin/pint --test` and `vendor/bin/phpstan analyse --memory-limit=1G`. Report
 the real results. If anything is red, say so plainly; never report done on a red tree. End with the files
 changed, the decisions made, and any follow-up the main thread needs (frontend types, README, smoke
 test).

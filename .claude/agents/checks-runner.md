@@ -23,7 +23,7 @@ after a failure so the caller sees every result.
 
 | Part | Commands, in order |
 |---|---|
-| backend | `php artisan test` · `vendor/bin/pint --test` · `vendor/bin/phpstan analyse --no-progress` |
+| backend | `php artisan test` · `vendor/bin/pint --test` · `vendor/bin/phpstan analyse --memory-limit=1G --no-progress` |
 | frontend | `npm run lint` · `npm run typecheck` · `npm test -- --run` · `npm run build` |
 
 If a dependency directory is missing (`vendor/` or `node_modules/`), report `BLOCKED: run composer install`
