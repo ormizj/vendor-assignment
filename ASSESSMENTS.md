@@ -487,7 +487,8 @@ split: an action is a use case a controller calls, and a service is a reusable s
 UI.
 
 ## D-21: Line quantity is capped at 9999
-**Decision:** `items.*.quantity` is validated as `integer|min:1|max:9999`.
+**Decision:** `items.*.quantity` is validated as `integer:strict|min:1|max:9999`. It was `integer` until D-37
+made every id and quantity a strict JSON integer.
 
 **Context:** Without a cap, an absurd quantity overflows 64-bit integer cents. For example, 10¹⁶ units ×
 1000 cents is 10¹⁹, above `PHP_INT_MAX` (about 9.2 × 10¹⁸). PHP then turns the number into a float, and the
@@ -1071,3 +1072,45 @@ commit bodies and `20-laravel.md`. They decide what fails loudly, so a reviewer 
 - In production, `is_loyal` without the count reads `null` and returns false. Both callers (`QuoteCart` and
   `Customer::forPicker`) load the count, and `CustomerLoyaltyTest` fails if the accessor is read without it.
 - Raising the Larastan level later means fixing those reports. It doesn't change the design.
+
+## D-37: Ids and quantities must be JSON integers, and `items` must be a list
+**Decision:** `CartRequest` validates `customer_id`, `items.*.product_id` and `items.*.quantity` with
+`integer:strict`, and `items` with `list`. `customer_id` also gets `bail`, as `product_id` already had, so each
+bad id gets one message.
+
+**Context:** The backend audit sent unusual JSON to the cart endpoints. Laravel's default `integer` rule
+checks PHP's `FILTER_VALIDATE_INT`, not the value's type, so it accepted `"12"`, `12.0` and `true`, and the
+`(int)` casts then turned them into numbers. `array` also accepted a JSON object for `items`. The user chose
+to reject these inputs.
+
+**Worked example** (seed data; a JSON `true` is coerced to 1):
+| Request | Before (`integer`, `array`) | After (`integer:strict`, `list`) |
+|---|---|---|
+| `"quantity": 12` | 200 | 200 |
+| `"quantity": "12"` | 200, priced as 12 units | 422 "The items.0.quantity field must be an integer." |
+| `"quantity": 12.0` | 200, priced as 12 units | 422, the same message |
+| `"customer_id": true`, `"product_id": true`, `"quantity": true` | 200: customer 1 (Dana Loyal, so loyalty applies), product 1 (Headphones), 1 unit, total 8550 | 422 on all three fields |
+| `"items": {"first": {"product_id": 3, "quantity": 1}}` | 200 | 422 "The items field must be a list." |
+
+**Real-world precedent:**
+- OpenAPI and JSON Schema describe an id as `type: integer`. A validator for either rejects the string
+  `"12"` and the boolean `true`.
+- Laravel's lenient `integer` suits HTML forms, where every value arrives as a string. Laravel's
+  documentation warns that the rule checks only what `FILTER_VALIDATE_INT` accepts, not the variable's type.
+  `integer:strict` checks the type itself (`is_int` in the validator's source). This API accepts JSON only.
+
+**Why:**
+- A boolean that silently becomes customer 1, the loyal one, is exactly the kind of quiet coercion a
+  pricing API shouldn't do. Rejecting it surfaces the client bug, the same reasoning as rejecting a repeated
+  product in D-14.
+- `list` keeps the contract's "items is an array" literal. It also keeps error keys such as
+  `items.0.product_id` pointing at the line the client sent.
+- The SPA sends TypeScript numbers and arrays, so it loses nothing.
+
+**Rejected:** *Keeping the lenient rules and documenting them.* It is friendlier to sloppy clients, but it
+lets `true` or `"12"` reach pricing. A reviewer probing the API would find it.
+
+**Trade-offs:**
+- `12.0` is rejected, although JSON Schema counts a number with a zero fraction as an integer. JavaScript
+  never writes an integer that way, so only a hand-written or float-based client would send it.
+- Form-encoded requests, where every value is a string, are not supported. The API is JSON only (D-01).

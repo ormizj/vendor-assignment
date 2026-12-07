@@ -19,9 +19,12 @@ paths:
   contain no business logic and build no queries. A read-only endpoint with nothing to orchestrate (a list,
   or one record by id) may call one named model scope that holds its eager loads
   (`Product::query()->forCatalogue()->get()`).
-- **FormRequests** validate all input. That covers existence (`exists:products,id`), integer quantities from
-  1 to 9999 (D-21), and no duplicate product ids: a repeated `product_id` is rejected with 422, not merged
-  (D-14).
+- **FormRequests** validate all input. That covers:
+  - existence (`exists:products,id`)
+  - JSON integers only (`integer:strict`) for ids and quantities, never `"12"`, `12.0` or `true`, and
+    `items` as a `list` (D-37)
+  - quantities from 1 to 9999 (D-21)
+  - no duplicate product ids: a repeated `product_id` is rejected with 422, not merged (D-14)
 - **API Resources** shape every response. Never return a raw model or array from a controller.
 - **Business logic** lives in `app/Services` or `app/Actions`. **Models** contain only relations, casts,
   scopes and accessors.

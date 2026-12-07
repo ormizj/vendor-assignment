@@ -31,8 +31,11 @@ paths:
   covers, and category where both apply.
 - **Job dispatching:** `Queue::assertPushed(NotifyVendorJob::class, N)`, with a closure that checks each job
   carries the correct sub-order.
-- **Validation:** unknown product, a product with no offers, a duplicate product, a quantity of 0, a
-  quantity of 10000, a non-integer quantity and an empty cart each return 422.
+- **Validation:** each of these returns 422:
+  - an unknown product, a product with no offers, or a duplicate product
+  - a quantity of 0 or 10000, or a non-integer quantity
+  - an empty cart, or `items` sent as an object
+  - an id or quantity sent as `"12"`, `12.0` or `true` (D-37)
 - **Quote endpoint:** returns the same numbers as the placed order, and writes no rows.
 - **The reference cart** from `30-discount-engine.md` asserts the exact cents: 28785, 11685 and 17100.
 

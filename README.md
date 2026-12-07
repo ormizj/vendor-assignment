@@ -89,6 +89,7 @@ are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
 - D-25: capping and 0¢ discounts
 - D-31: what a quantity threshold counts
 - D-21, D-28 and D-34: the limits on a cart (9999 units per line, a $999,999.99 subtotal, 500 lines)
+- D-37: ids and quantities must be JSON integers (`"12"`, `12.0` and `true` get 422), and `items` a list
 - D-35: a price tie between vendors goes to the one that set that price first, not the lowest id
 
 ### Tests and quality checks

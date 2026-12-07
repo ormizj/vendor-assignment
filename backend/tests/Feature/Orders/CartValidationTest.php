@@ -12,6 +12,7 @@ use App\Models\VendorOffer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 
+use function Pest\Laravel\call;
 use function Pest\Laravel\postJson;
 
 /*
@@ -148,7 +149,68 @@ describe('Cart validation', function () {
             'customer_id',
             null,
         ],
+        // Only JSON integers count as ids and quantities (D-37). Laravel's default `integer` rule, built for
+        // HTML forms, would take each of these: `true` as 1, "12" as 12 and 12.0 as 12.
+        'quantity as the string "12"' => [
+            fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => [['product_id' => $ids['offered'], 'quantity' => '12']]],
+            'items.0.quantity',
+            'The items.0.quantity field must be an integer.',
+        ],
+        'quantity as true' => [
+            fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => [['product_id' => $ids['offered'], 'quantity' => true]]],
+            'items.0.quantity',
+            'The items.0.quantity field must be an integer.',
+        ],
+        'product_id as a numeric string' => [
+            fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => [['product_id' => (string) $ids['offered'], 'quantity' => 1]]],
+            'items.0.product_id',
+            'The items.0.product_id field must be an integer.',
+        ],
+        'product_id as true' => [
+            fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => [['product_id' => true, 'quantity' => 1]]],
+            'items.0.product_id',
+            'The items.0.product_id field must be an integer.',
+        ],
+        'customer_id as a numeric string' => [
+            fn (array $ids): array => ['customer_id' => (string) $ids['customer'], 'items' => [['product_id' => $ids['offered'], 'quantity' => 1]]],
+            'customer_id',
+            'The customer id field must be an integer.',
+        ],
+        'customer_id as true' => [
+            fn (array $ids): array => ['customer_id' => true, 'items' => [['product_id' => $ids['offered'], 'quantity' => 1]]],
+            'customer_id',
+            'The customer id field must be an integer.',
+        ],
+        'items as a JSON object instead of a list' => [
+            fn (array $ids): array => ['customer_id' => $ids['customer'], 'items' => ['first' => ['product_id' => $ids['offered'], 'quantity' => 1]]],
+            'items',
+            'The items field must be a list.',
+        ],
     ]);
+
+    it('rejects a quantity sent as the JSON number 12.0', function (string $endpoint) {
+        Queue::fake();
+        $ids = validationCatalogue();
+
+        // Raw JSON, because json_encode(12.0) writes 12 unless asked to keep the fraction. 12.0 decodes to a
+        // PHP float, which Laravel's default `integer` rule would take as 12 (D-37).
+        $body = '{"customer_id": '.$ids['customer'].', "items": [{"product_id": '.$ids['offered'].', "quantity": 12.0}]}';
+
+        $response = call('POST', $endpoint, server: [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json',
+        ], content: $body);
+
+        $response->assertUnprocessable();
+        expect($response->json('errors'))->toBe(['items.0.quantity' => ['The items.0.quantity field must be an integer.']])
+            ->and(validationRowCounts())->toBe([
+                'orders' => 0,
+                'sub_orders' => 0,
+                'order_items' => 0,
+                'order_item_discounts' => 0,
+                'jobs' => 0,
+            ]);
+    })->with('cart endpoints');
 
     it('accepts quantities at the bounds of 1 and 9999', function (string $endpoint, int $quantity) {
         Queue::fake();

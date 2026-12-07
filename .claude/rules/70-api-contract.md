@@ -22,11 +22,18 @@ The request body for both `/api/cart/quote` and `/api/orders`:
 - Responses always come from API Resources, wrapped in `data` (Laravel's default).
 - **Errors** use Laravel's standard shape, `{ "message": "...", "errors": { "items.0.quantity": ["..."] } }`.
   The status codes are:
-  - 422 for validation failures: an empty `items`, more than 500 lines in `items` ("The items field must not
-    have more than 500 items.", D-34), a quantity that is not an integer from 1 to 9999 (D-21), an
-    unknown `customer_id` or `product_id`, a product with no offers, and a `product_id` that appears twice
-    in `items` (rejected, not merged; ASSESSMENTS.md D-14). A cart whose subtotal is over $999,999.99 gets
-    422 on `items`: "The order subtotal must not exceed $999,999.99." (D-28)
+  - 422 for validation failures:
+    - an empty `items`, or `items` sent as a JSON object instead of an array ("The items field must be a
+      list.", D-37)
+    - more than 500 lines in `items` ("The items field must not have more than 500 items.", D-34)
+    - a quantity that is not an integer from 1 to 9999 (D-21)
+    - an unknown `customer_id` or `product_id`
+    - a product with no offers
+    - a `product_id` that appears twice in `items` (rejected, not merged; ASSESSMENTS.md D-14)
+    - an id or quantity that isn't a JSON integer: `"12"`, `12.0` and `true` are rejected, not coerced
+      ("… must be an integer.", D-37)
+    - a cart whose subtotal is over $999,999.99, which gets 422 on `items`: "The order subtotal must not
+      exceed $999,999.99." (D-28)
   - 404 for an unknown id, as `{ "message": "Order not found." }`; the model class is never named. A
     non-numeric id never matches the route, so it gets the route-not-found 404 below
   - 500 never leaks a stack trace (`APP_DEBUG=false` outside local)

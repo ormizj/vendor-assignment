@@ -21,13 +21,15 @@ class CartRequest extends FormRequest
     /** @return array<string, mixed> */
     public function rules(): array
     {
+        // integer:strict takes only JSON integers: never true, "12" or 12.0 (D-37). `list` rejects an object
+        // for items. bail: each bad id gets exactly one message.
         return [
-            'customer_id' => ['required', 'integer', 'exists:customers,id'],
-            'items' => ['required', 'array', 'min:1', 'max:'.self::MAX_LINES],
-            // bail: each bad product id gets exactly one message. A repeated id is rejected, not merged (D-14).
-            'items.*.product_id' => ['bail', 'required', 'integer', 'distinct', 'exists:products,id', new HasAvailableOffer],
+            'customer_id' => ['bail', 'required', 'integer:strict', 'exists:customers,id'],
+            'items' => ['required', 'array', 'list', 'min:1', 'max:'.self::MAX_LINES],
+            // A repeated id is rejected, not merged (D-14).
+            'items.*.product_id' => ['bail', 'required', 'integer:strict', 'distinct', 'exists:products,id', new HasAvailableOffer],
             // An input-sanity limit (D-21). The order subtotal cap keeps the discount maths inside 64-bit integers (D-28).
-            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:9999'],
+            'items.*.quantity' => ['required', 'integer:strict', 'min:1', 'max:9999'],
         ];
     }
 
