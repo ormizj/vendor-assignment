@@ -59,6 +59,14 @@ happens when two vendors charge the same price.
 **Why:** A deterministic tie-break makes the result reproducible and testable, and the quote and the placed
 order always pick the same vendor. The reasoning for the tie-break itself is in D-35.
 
+**Price before discounts:** the offer is chosen on its unit price, before any discount, and the discount
+engine then runs on the winning offer. That offer is also the cheapest after discounts. Every rule is a
+percentage that doesn't depend on the vendor, and at a rate of 100% or less, `Money::percentOf` takes off at
+most one more cent for each extra cent of price, so a cheaper line never ends up dearer. For example, take
+2 × Headphones with Electronics −10%: Vendor B's 20000 becomes 18000, and Vendor A's 21000 would become 18900.
+A vendor-specific rule, such as one vendor's own promotion, would break this. The resolver would then have to
+compare the offers after their discounts.
+
 **Trade-offs:** The tie-break ignores factors like vendor rating, stock or shipping. Those are out of scope.
 
 ## D-04: Price snapshot on order items
@@ -135,6 +143,17 @@ On the USB-C line, the category discount (−$12) beats the quantity discount (�
 $303.00, which is $15.15. The order total is **$287.85**: Vendor A's sub-order is **$116.85** and Vendor B's
 is **$171.00**. This cart is a feature test.
 
+**Which line gets a leftover cent:** when two lines have the same remainder, the cent goes to the line that
+comes earlier in the cart. So the order in which the customer listed the products decides which vendor's
+sub-order gets it, for example `Money::allocate(10, [1, 1, 1])` is `[4, 3, 3]`. Across vendors, a feature
+test applies a 100¢ loyalty discount to three equal 1000¢ lines, the first two from Vendor A and the third
+from Vendor B. The split is `[34, 33, 33]`, so Vendor A's sub-order totals 1933 and Vendor B's 967. With
+Vendor B's line listed first, Vendor B takes the 34¢ instead: 966 for B, 1934 for A.
+- The quote and the order already keep the cart order, so it needs no extra input.
+- Magento's `DeltaPriceRound` (D-24) also settles rounding residue in item order.
+- Breaking ties by vendor id instead would always put the extra cent on the same vendor.
+- Either way the difference is at most 1¢ per line.
+
 **Trade-offs:** A customer who meets two line rules gets only the larger one. That is deliberate, and it is
 the default behaviour on major platforms. Switching to "sum with a cap" would only change the stage-1
 selection inside the engine.
@@ -169,6 +188,12 @@ the `database` queue driver for the demo.
 **Why:** If a job were dispatched inside an uncommitted transaction, it could run against rows that are later
 rolled back, or rows that aren't visible yet. Dispatching after commit is Laravel's documented fix. The
 `database` driver needs no extra infrastructure.
+
+**The log line:** `Log::info('Vendor notified of sub-order', …)` carries `order_id`, `sub_order_id`,
+`vendor_id`, `vendor_name` (the snapshot, D-29), `item_count` and `total` in cents. `item_count` is the
+number of order lines, one per product, not the number of units. In the reference cart, Vendor A's line
+reads `"item_count":2,"total":11685` for 12 cables and 3 notebooks. A vendor fulfils products, and the
+units are on each line of the sub-order.
 
 **Retries:** `$tries = 3` with `$backoff = [10, 60]` seconds. The job reloads its sub-order and returns if
 it is already `notified`, so a retry after success does nothing. Delivery is **at-least-once**: if the worker
@@ -370,6 +395,10 @@ moment. The client sends only `customer_id` and `items`; the API never accepts p
 |---|---|
 | **Recompute (chosen)** | 201, total **29640**; the order response shows the real numbers |
 | `expected_total` guard | The client sends 28785; the API answers 409 "prices changed" and the SPA quotes again |
+
+**Since D-35:** Vendor A has offered Headphones at 10500 since before Vendor B's raise, so the raise creates a
+tie that Vendor A wins. The Headphones line moves to Vendor A, the order has one sub-order instead of two, and
+the total is still 29640.
 
 **Real-world precedent:** Shopify recalculates the cart when checkout completes. Marketplaces such as Amazon
 show a "price changed" notice in the cart rather than blocking the order at submission.
@@ -988,3 +1017,57 @@ an observer, not the model, because models hold only relations, casts, scopes an
   `CURRENT_TIMESTAMP` to an existing table. In a deployed app it would be a new migration with a backfill.
 - **The time isn't part of the API.** `GET /api/products` still shows only the winning offer (D-32), so the
   contract is unchanged.
+
+## D-36: Framework guardrails: strict models, JSON errors, strict types and Larastan
+**Decision:**
+- `AppServiceProvider` calls `Model::shouldBeStrict(! $this->app->isProduction())`. Outside production,
+  each of these throws:
+  - a lazy load (an N+1 query)
+  - reading an attribute that wasn't loaded
+  - a dropped mass assignment
+- `bootstrap/app.php` renders every exception on `api/*` as JSON (`shouldRenderJsonWhen`), whatever the
+  `Accept` header says.
+- Every PHP file declares `strict_types=1`. Pint's `declare_strict_types` rule enforces it.
+- Larastan (PHPStan for Laravel) runs at level 6 over `app`, `bootstrap/app.php`, `config`, `database`,
+  `routes` and `tests`.
+
+**Context:** These were set up with the skeleton (commits `e7cc920` and `8196b3f`) and recorded only in
+commit bodies and `20-laravel.md`. They decide what fails loudly, so a reviewer should find them here.
+
+**Worked example:**
+| Situation | With the guardrails | Laravel's defaults |
+|---|---|---|
+| `OrderResource` reads `subOrders` that `withDetails` didn't load | `LazyLoadingViolationException` in tests and locally | one extra query per order, silently |
+| `is_loyal` on a customer loaded without `withCount('orders')` | `MissingAttributeException`, which a test pins | `null >= 3` is false, so a loyal customer silently loses the discount |
+| `curl -X POST localhost:8000/api/orders` with an invalid cart and no `Accept` header | 422 with the JSON errors | a 302 redirect to the previous page |
+| `Money::percentOf('12', 500)` | `TypeError` | `'12'` is silently coerced to 12 |
+
+**Real-world precedent:**
+- Laravel's Eloquent documentation shows these strictness checks switched on outside production, with
+  `! $this->app->isProduction()`.
+- Its error-handling documentation uses `shouldRenderJsonWhen` to render a path prefix's exceptions as JSON.
+
+**Options considered:**
+- Strict models always, only outside production (chosen), or never.
+- Larastan at level 6 (chosen), at level 8 or 9, or no static analysis.
+
+**Why:**
+- Strict models turn the no-N+1 rule in `20-laravel.md` from a review item into a failing test. Production
+  keeps Laravel's default, so a missed eager load there costs a query instead of a 500 for a customer.
+- A JSON API should answer every client in JSON. Without the renderer, an SPA or `curl` that forgets
+  `Accept: application/json` gets a redirect or an HTML error page.
+- Level 6 requires a type on every property, parameter and return. Measured on this code, level 7 reports
+  15 errors, level 8 reports 37 and level 9 reports 200. None of them is a bug. Each is a proof PHPStan
+  can't make:
+  - that an array built in order is a `list`
+  - that a relation backed by a foreign key isn't `null`
+  - that framework and JSON values aren't `mixed`
+
+  Silencing them would take casts and annotations that make the code harder to read without catching
+  anything.
+
+**Trade-offs:**
+- In production, a missed eager load is a silent N+1.
+- In production, `is_loyal` without the count reads `null` and returns false. Both callers (`QuoteCart` and
+  `Customer::forPicker`) load the count, and `CustomerLoyaltyTest` fails if the accessor is read without it.
+- Raising the Larastan level later means fixing those reports. It doesn't change the design.
