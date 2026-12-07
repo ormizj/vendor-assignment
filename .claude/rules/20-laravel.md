@@ -20,7 +20,8 @@ paths:
   or one record by id) may call one named model scope that holds its eager loads
   (`Product::query()->forCatalogue()->get()`).
 - **FormRequests** validate all input. That covers existence (`exists:products,id`), integer quantities from
-  1 to 9999 (the cap prevents integer overflow, D-21), and no duplicate product ids. Combine duplicates or reject them, and document which.
+  1 to 9999 (D-21), and no duplicate product ids: a repeated `product_id` is rejected with 422, not merged
+  (D-14).
 - **API Resources** shape every response. Never return a raw model or array from a controller.
 - **Business logic** lives in `app/Services` or `app/Actions`. **Models** contain only relations, casts,
   scopes and accessors.

@@ -163,7 +163,15 @@ the `database` queue driver for the demo.
 rolled back, or rows that aren't visible yet. Dispatching after commit is Laravel's documented fix. The
 `database` driver needs no extra infrastructure.
 
-**Trade-offs:** The reviewer has to run `php artisan queue:work` to see the log lines. The README says so.
+**Retries:** `$tries = 3` with `$backoff = [10, 60]` seconds. The job reloads its sub-order and returns if
+it is already `notified`, so a retry after success does nothing. Delivery is **at-least-once**: if the worker
+dies between the log line and the status update, a retry logs the notification again. That is the same
+guarantee as Laravel's queue, SQS and Stripe webhooks, and the side to err on for a notification. A real
+integration would send the sub-order id as the receiver's idempotency key (Stripe's `Idempotency-Key`
+pattern).
+
+**Trade-offs:** The reviewer has to run `php artisan queue:work` to see the log lines. The README says so. A
+crash at exactly the wrong moment can log one notification twice.
 
 ## D-09: A quote endpoint instead of calculating prices on the frontend
 **Decision:** `POST /api/cart/quote` runs the full pricing and discount pipeline without saving anything.
@@ -259,8 +267,14 @@ is why the builders are reserved for well-scoped tasks.
   `AGENTS.md` only bootstrap Laravel Boost; our agent guidance is the root `CLAUDE.md` (D-11), so they
   were removed too.
 
+**Kept from the skeleton:** the `users`, `password_reset_tokens` and `sessions` tables, the `User` model and
+the `/up` health route. They are framework defaults that nothing in the domain calls. `customers` is its own
+table, because there is no authentication (D-07). Removing the auth scaffolding would touch framework config
+for no gain in a project without login.
+
 **Trade-offs:** SQLite serialises writes, which is irrelevant for a demo. The domain code uses only
-standard Eloquent, so switching to MySQL or PostgreSQL is a `.env` change.
+standard Eloquent, so switching to MySQL or PostgreSQL is a `.env` change. A reader sees a `users` table
+that the domain never uses.
 
 ## D-14: A cart that repeats a product is rejected with 422
 **Decision:** `POST /api/cart/quote` and `POST /api/orders` reject a cart in which a `product_id`
@@ -595,3 +609,30 @@ validation and pricing.
 
 **Trade-offs:** One more small class. It runs one `exists` query per line, like the `exists` rule it
 replaces.
+
+## D-27: An unknown order id answers "Order not found." and never names the model
+**Decision:** `GET /api/orders/{id}` answers an unknown numeric id with 404 and
+`{"message": "Order not found."}`. `bootstrap/app.php` renders a `NotFoundHttpException` that wraps a
+`ModelNotFoundException` on `api/*` as `"<Model> not found."` (`class_basename`). The route only matches
+numeric ids (`whereNumber`), so `/api/orders/abc` gets Laravel's route-not-found 404, also as JSON.
+
+**Context:** Laravel's default message is `No query results for model [App\Models\Order] 999`, even with
+`APP_DEBUG=false`. That leaks the namespace and class layout to any client, and it is not text an SPA can
+show to a user.
+
+**Worked example:**
+| Request | Laravel default | Chosen |
+|---|---|---|
+| `GET /api/orders/999` | 404 `No query results for model [App\Models\Order] 999` | 404 `Order not found.` |
+| `GET /api/orders/abc` | 404 `The route api/orders/abc could not be found.` | unchanged |
+
+**Why:** OWASP's error-handling guidance is to return generic messages and never expose internal
+structure. GitHub's and Stripe's APIs answer a missing resource with a short "Not Found" / "No such …"
+message in the same JSON error shape. One renderer covers any future `findOrFail` on an API route.
+
+**Rejected:** catching the exception in the controller (repeated per endpoint), or custom route-model
+binding (it moved the lookup away from the eager-loading scope the controller uses).
+
+**Trade-offs:** The message is derived from the model's class name, so a model named for internals would
+leak its short name. Today only `Order` is looked up by id.
+

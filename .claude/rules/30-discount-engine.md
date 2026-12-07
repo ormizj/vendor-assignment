@@ -72,7 +72,7 @@ The order total is **28785**: Vendor A **11685**, Vendor B **17100**. Loyalty is
 
 ## Loyalty definition
 - The rule **never decides who is loyal**. It reads `$customer->is_loyal`, an Eloquent accessor
-  (`Attribute::make`) on `Customer`.
+  (`Attribute::get`) on `Customer`.
 - Current definition: `orders_count >= config('discounts.loyalty.min_orders')`, which is 3. Load the count
   with `withCount('orders')`, never by lazy loading.
 - Only **prior** orders count. The customer is loaded before the order transaction, so the order being

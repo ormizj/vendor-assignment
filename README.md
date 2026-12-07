@@ -30,6 +30,62 @@ cd backend
 php artisan queue:work
 ```
 
+### Seed data
+`migrate:fresh --seed` builds a small demo catalogue:
+- **Vendors:** Vendor A (id 1), Vendor B (id 2) and Vendor C (id 3).
+- **Products:** products with overlapping offers, including:
+  - Headphones (id 1)
+  - Notebook (id 2), an exact price tie between A and C that goes to Vendor A, the lower vendor id
+  - USB-C cable (id 3)
+  - Wall clock, which has no offers
+- **Customers:** Dana Loyal (id 1) has three prior orders, so she is loyal. Noah New (id 2) has none.
+
+### Try the API
+The endpoints and response shapes are listed in
+[`.claude/rules/70-api-contract.md`](.claude/rules/70-api-contract.md). The reference cart prices like this:
+```sh
+# Preview the prices; nothing is saved
+curl -s -X POST localhost:8000/api/cart/quote -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -d '{"customer_id":1,"items":[{"product_id":3,"quantity":12},{"product_id":1,"quantity":2},{"product_id":2,"quantity":3}]}'
+
+# Place the order: 201, total 28785 cents, Vendor A 11685 and Vendor B 17100
+curl -s -X POST localhost:8000/api/orders -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -d '{"customer_id":1,"items":[{"product_id":3,"quantity":12},{"product_id":1,"quantity":2},{"product_id":2,"quantity":3}]}'
+```
+All money is in integer cents (`28785` is $287.85).
+
+### Vendor notifications
+Placing an order queues one `NotifyVendorJob` per vendor sub-order. The jobs are queued only after the
+order's database transaction commits. Each job is simulated with a log line, written once the queue worker
+runs it:
+```sh
+cd backend
+php artisan queue:work --stop-when-empty    # or leave `php artisan queue:work` running
+grep "Vendor notified of sub-order" storage/logs/laravel.log
+```
+```
+[2026-12-07 19:05:22] local.INFO: Vendor notified of sub-order {"order_id":4,"sub_order_id":4,"vendor_id":1,"vendor_name":"Vendor A","item_count":2,"total":11685}
+```
+A notified sub-order shows `"status": "notified"` in `GET /api/orders/{id}`. Running a job again does nothing.
+
+### Discount policy
+The two-stage model used by Shopify and Magento:
+1. **Line discounts compete:** a quantity discount (10 or more units, 5%) and a category discount
+   (Electronics, 10%). The larger one applies to the line; they never stack.
+2. **Order discounts compete** on the subtotal after line discounts. The larger one applies; today that is
+   the loyalty discount (5% for customers with 3 or more prior orders). It is split across the lines,
+   and so across the vendor sub-orders, in proportion to their value, and always adds up to the exact
+   cent.
+
+Every amount is rounded to the nearest cent, half up, and there is no minimum discount. A rule is added
+with one class and one line in `backend/config/discounts.php`. The reasoning and the rejected alternatives
+are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
+- D-06: two-stage stacking
+- D-07 and D-18: loyalty
+- D-19 and D-22: ties
+- D-24: rounding
+- D-25: capping and 0¢ discounts
+
 ### Tests and quality checks
 ```sh
 cd backend

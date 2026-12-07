@@ -51,8 +51,8 @@ The reasoning behind each decision is in `ASSESSMENTS.md`.
 | Quality | `vendor/bin/pint --test` · `vendor/bin/phpstan analyse --memory-limit=1G` | `npm run lint` · `npm run typecheck` · `npm run build` |
 
 PHP 8.4 and Composer come from php.new (`~/.config/herd-lite/bin`); add that directory to `PATH` if a
-shell can't find `php`. The backend is scaffolded (Laravel 13, Pest, SQLite); the frontend isn't yet. Keep
-this table and `README.md` in step with the real scripts.
+shell can't find `php`. The backend is implemented (Laravel 13, Pest, SQLite); the frontend isn't
+scaffolded yet. Keep this table and `README.md` in step with the real scripts.
 
 ## Agents
 The subagents are in `.claude/agents/`. The reasoning behind the roster is in `ASSESSMENTS.md` D-12.

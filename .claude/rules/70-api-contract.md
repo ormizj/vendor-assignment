@@ -25,7 +25,8 @@ The request body for both `/api/cart/quote` and `/api/orders`:
   - 422 for validation failures: an empty `items`, a quantity that is not an integer from 1 to 9999 (D-21), an
     unknown `customer_id` or `product_id`, a product with no offers, and a `product_id` that appears twice
     in `items` (rejected, not merged; ASSESSMENTS.md D-14)
-  - 404 for an unknown id, as `{ "message": "Order not found." }`; the model class is never named
+  - 404 for an unknown id, as `{ "message": "Order not found." }`; the model class is never named. A
+    non-numeric id never matches the route, so it gets the route-not-found 404 below
   - 500 never leaks a stack trace (`APP_DEBUG=false` outside local)
   - 404 for an unknown `/api/*` route too, still as JSON, never an HTML page
 - The quote and order responses share the same shape for lines, discounts and sub-orders, so the review

@@ -18,13 +18,13 @@ blueprint the code follows. When the code changes, update this document in the s
 | Assignment item | Where it lives | Proved by |
 |---|---|---|
 | Backend 1: accept a cart input | `CartRequest` → `CartInput` DTO; `POST /api/cart/quote`, `POST /api/orders` | `CartValidationTest` |
-| Backend 2 / Task 1: lowest price per product | `PriceResolver`, using the `VendorOffer::cheapestFirst` scope (a tie goes to the lowest vendor id, D-03) | `PlaceOrderTest` › lowest price, tie-break |
+| Backend 2 / Task 1: lowest price per product | `PriceResolver`, using the `VendorOffer::cheapestFirst` scope (a tie goes to the lowest vendor id, D-03) | `PriceResolverTest` (one offer query, lowest price, tie-break); `PlaceOrderTest` › lowest price, tie-break |
 | Backend 3 / Task 4 (bonus): apply discount rules dynamically | `DiscountEngine` with the tagged `DiscountRuleInterface` rules (D-05, D-06) | `DiscountEngineTest`, the rule tests, the reference cart |
 | Bonus: quantity-based thresholds | `QuantityThresholdDiscountRule` | `QuantityThresholdDiscountRuleTest` (9 / 10 / 11 units) |
 | Bonus: product category | `CategoryDiscountRule` | `CategoryDiscountRuleTest` |
 | Bonus: `DiscountRuleInterface` with `CategoryDiscountRule`, `LoyaltyCustomerDiscountRule` | `app/Discounts/DiscountRuleInterface.php`; every rule implements it directly (D-16) | `CategoryDiscountRuleTest`, `LoyaltyCustomerDiscountRuleTest` |
 | Backend 4 / Task 2: one main order, sub-orders grouped by vendor | `VendorGrouper` builds one `QuotedSubOrder` per vendor (D-20); `OrderPlacer` persists one `Order` and one `SubOrder` per group | `VendorGrouperTest`, `PlaceOrderTest` › vendor grouping |
-| Backend 5 / Task 3: `NotifyVendorJob` per vendor sub-order | `OrderPlacer` dispatches it `afterCommit()` (D-08) | `PlaceOrderTest` › `Queue::assertPushed(NotifyVendorJob::class, N)`, with a closure that checks each job's sub-order |
+| Backend 5 / Task 3: `NotifyVendorJob` per vendor sub-order | `OrderPlacer` dispatches it `afterCommit()` (D-08) | `PlaceOrderTest` › `Queue::assertPushed(NotifyVendorJob::class, N)`, with a closure that checks each job's sub-order; `PlaceOrderTransactionTest` (no job survives a rollback) |
 | Backend 6: log to `storage/logs/laravel.log` | `NotifyVendorJob::handle()` → `Log::info` on the default stack channel | `NotifyVendorJobTest` (`Log::spy()`) |
 | Backend 7: bind the discount rules and resolve them dynamically | `config/discounts.php` → `DiscountServiceProvider` tags them `discount.rules` → `DiscountEngine` | `DiscountRegistrationTest`: config → tags, and an extra tagged rule → engine (§6.3) |
 | Bonus tests: vendor grouping, lowest price, discount application, job dispatching | the test files in §10 | `PlaceOrderTest`, `VendorGrouperTest`, the rule tests, `DiscountEngineTest`, `NotifyVendorJobTest` |
@@ -189,7 +189,7 @@ One FormRequest serves both cart endpoints, so the quote and the order accept ex
 |---|---|
 | `customer_id` | `required`, `integer`, `exists:customers,id` |
 | `items` | `required`, `array`, `min:1` |
-| `items.*.product_id` | `bail`, `required`, `integer`, `distinct` (duplicates are rejected, D-14), `exists:products,id`, and the `HasAvailableOffer` rule with the message "has no available offer" (D-26) |
+| `items.*.product_id` | `bail`, `required`, `integer`, `distinct` (duplicates are rejected, D-14), `exists:products,id`, and the `HasAvailableOffer` rule with the message "The product has no available offer." (D-26) |
 | `items.*.quantity` | `required`, `integer`, `min:1`, `max:9999`. The cap keeps `quantity × price × basis points` well inside 64-bit integers, so an absurd cart is a 422, never an overflow and a 500 (D-21) |
 
 `bail` stops at the first failing rule, so each bad `product_id` gets exactly one message. Examples:
@@ -490,7 +490,7 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
 | Status | When | Source |
 |---|---|---|
 | 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, empty `items`, unknown `customer_id` | `CartRequest`, using Laravel's standard `{message, errors}` shape |
-| 404 | Unknown or non-numeric order id (`{"message": "Order not found."}`, never the model class), or an unknown `/api/*` route | `findOrFail` and `whereNumber`; JSON rendering in `bootstrap/app.php` |
+| 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, `whereNumber('order')`; JSON rendering in `bootstrap/app.php` |
 | 500 | An unexpected failure. The transaction rolls back and no job is queued | `APP_DEBUG=false` outside local, so no stack trace leaks |
 
 **CORS:** the SPA's dev server is on a different origin (D-01). Laravel's built-in `HandleCors` middleware
@@ -527,6 +527,7 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way writes nothing and notifies nobody, which fails without `afterCommit()` or without the transaction |
 | `tests/Feature/Orders/ShowOrderTest.php` | the order shape; a JSON 404 "Order not found." for an unknown id |
 | `tests/Feature/CatalogTest.php` | products with their best offer (including `null`); customers with `orders_count` and `is_loyal` |
+| `tests/Feature/HealthCheckTest.php` | the skeleton's `/up` health route still answers (kept from the Laravel skeleton) |
 | `tests/Feature/Jobs/NotifyVendorJobTest.php` | `handle()` logs the message and context (`Log::spy()`); a second run is a no-op (it needs a persisted `SubOrder`) |
 | `tests/Feature/ApiErrorsTest.php` | (existing) JSON 404 for an unknown API route |
 
