@@ -164,6 +164,8 @@ backend/app/
 ├── Services/               PriceResolver, VendorGrouper, OrderPlacer: one pipeline step each
 ├── Discounts/
 │   ├── DiscountRuleInterface.php, DiscountContext.php, AppliedDiscount.php, DiscountEngine.php
+│   ├── DiscountSummary.php  the order-level summary, shared by the quote and the placed order
+│   ├── BasisPoints.php      label text only: 1000 → "10%"
 │   └── Rules/              QuantityThresholdDiscountRule, CategoryDiscountRule, LoyaltyCustomerDiscountRule
 ├── Data/                   readonly DTOs: CartInput, CartLine, PricedLine, Quote, QuotedSubOrder, QuotedLine
 ├── Enums/                  SubOrderStatus, DiscountScope
@@ -505,6 +507,7 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Unit/Discounts/QuantityThresholdDiscountRuleTest.php` | 9 / 10 / 11 units (dataset); highest tier wins; amount and label |
 | `tests/Unit/Discounts/CategoryDiscountRuleTest.php` | a mapped category applies, an unmapped one doesn't; amount and label |
 | `tests/Unit/Discounts/DiscountEngineTest.php` | the engine built from hand-made rules: the best line rule wins; the config-order tie-break; the best order rule wins; allocation sums exactly, including a leftover case; no line below 0 |
+| `tests/Feature/Orders/PriceResolverTest.php` | the cheapest offer wins; an exact tie goes to the lowest vendor id; cart order kept; one offers query for any cart size; a product with no offer is a 422 keyed `items.N.product_id` |
 | `tests/Unit/Orders/VendorGrouperTest.php` | one group per vendor, sorted by vendor id, each with exactly its own lines; the totals add up |
 | `tests/Feature/Discounts/LoyaltyCustomerDiscountRuleTest.php` | applies for a loyal customer and not otherwise; amount and label (reads the `is_loyal` accessor, so it needs the app) |
 | `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 2 orders and true at 3 |
