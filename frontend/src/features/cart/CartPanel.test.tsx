@@ -2,7 +2,13 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api } from '../../api/client'
 import type { Quote } from '../../api/types'
-import { customers, products, referenceCart, referenceQuote } from '../../test/fixtures'
+import {
+  bulkPensQuote,
+  customers,
+  products,
+  referenceCart,
+  referenceQuote,
+} from '../../test/fixtures'
 import { renderApp, storeCart } from '../../test/renderApp'
 
 beforeEach(() => {
@@ -14,11 +20,13 @@ function storeReferenceCart(customerId: number | null = 1) {
   storeCart({ ...referenceCart, customer_id: customerId, checkout_key: null })
 }
 
+/** The cart line holding the product's own Remove button. */
 function cartLine(name: string) {
   const cart = screen.getByRole('region', { name: 'Cart' })
+  const remove = within(cart).getByRole('button', { name: `Remove ${name} from cart` })
   return within(cart)
     .getAllByRole('listitem')
-    .find((item) => item.querySelector('.cart-line-name')?.textContent === name)!
+    .find((item) => item.contains(remove))!
 }
 
 describe('the priced cart', () => {
@@ -55,13 +63,9 @@ describe('the priced cart', () => {
     expect(within(cable).getByText('Loyal customer −5%').parentElement).toHaveTextContent('−$5.40')
     expect(within(cable).getByText(/Line total/)).toHaveTextContent('$102.60')
 
-    const summary = screen.getByRole('region', { name: 'Cart' }).querySelector('.totals')!
-    expect(within(summary as HTMLElement).getByText('Subtotal').nextSibling).toHaveTextContent(
-      '$335.00',
-    )
-    expect(within(summary as HTMLElement).getByText('Total').nextSibling).toHaveTextContent(
-      '$287.85',
-    )
+    const summary = screen.getByRole('group', { name: 'Cart totals' })
+    expect(within(summary).getByText('Subtotal').nextSibling).toHaveTextContent('$335.00')
+    expect(within(summary).getByText('Total').nextSibling).toHaveTextContent('$287.85')
     expect(screen.getByRole('link', { name: 'Review order' })).toHaveAttribute('href', '/review')
   })
 
@@ -143,5 +147,17 @@ describe('the priced cart', () => {
     await user.click(await screen.findByRole('button', { name: 'Try again' }))
 
     expect(await screen.findByText('Total')).toBeInTheDocument()
+  })
+
+  it('shows the quantity discount when it wins a line', async () => {
+    vi.spyOn(api, 'quoteCart').mockResolvedValue(bulkPensQuote)
+    storeCart({ customer_id: 2, items: [{ product_id: 5, quantity: 10 }], checkout_key: null })
+    renderApp()
+
+    const summary = await screen.findByRole('group', { name: 'Cart totals' })
+    const pens = cartLine('Ballpoint pens (10-pack)')
+    expect(within(pens).getByText('10+ units −5%').parentElement).toHaveTextContent('−$2.00')
+    expect(within(pens).getByText(/Line total/)).toHaveTextContent('$38.00')
+    expect(within(summary).getByText('Total').nextSibling).toHaveTextContent('$38.00')
   })
 })

@@ -414,3 +414,59 @@ export const referenceOrder: Order = {
     },
   ],
 }
+
+/** POST /api/cart/quote for Noah New with 10 packs of pens: the quantity rule wins the line (D-31). */
+export const bulkPensQuote: Quote = {
+  customer: {
+    id: 2,
+    name: 'Noah New',
+  },
+  currency: 'USD',
+  subtotal: 4000,
+  discount_total: 200,
+  total: 3800,
+  discounts: [
+    {
+      rule_key: 'quantity',
+      label: '10+ units −5%',
+      scope: 'line',
+      amount: 200,
+    },
+  ],
+  sub_orders: [
+    {
+      vendor: {
+        id: 3,
+        name: 'Vendor C',
+      },
+      subtotal: 4000,
+      discount_total: 200,
+      total: 3800,
+      items: [
+        {
+          product: {
+            id: 5,
+            name: 'Ballpoint pens (10-pack)',
+            category: {
+              slug: 'stationery',
+              name: 'Stationery',
+            },
+          },
+          quantity: 10,
+          unit_price: 400,
+          line_subtotal: 4000,
+          discount_total: 200,
+          line_total: 3800,
+          discounts: [
+            {
+              rule_key: 'quantity',
+              label: '10+ units −5%',
+              scope: 'line',
+              amount: 200,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}

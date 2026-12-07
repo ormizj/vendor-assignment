@@ -147,7 +147,7 @@ export function CartPanel({ products }: { products: Product[] | undefined }) {
                   </p>
                 )}
                 <div className={isUpdating ? 'is-updating' : undefined} aria-live="polite">
-                  <Totals {...quote.data} />
+                  <Totals {...quote.data} label="Cart totals" />
                 </div>
                 <Link to="/review" className="button primary">
                   Review order

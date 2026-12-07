@@ -36,7 +36,7 @@ describe('the review page', () => {
     expect(headphones).toHaveTextContent('−$20.00')
     expect(within(vendorB).getByText('Vendor total').nextSibling).toHaveTextContent('$171.00')
 
-    const orderTotals = document.querySelector('.order-breakdown > .totals') as HTMLElement
+    const orderTotals = screen.getByRole('group', { name: 'Order totals' })
     expect(within(orderTotals).getByText('Electronics −10%').nextSibling).toHaveTextContent(
       '−$32.00',
     )

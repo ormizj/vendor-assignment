@@ -32,7 +32,7 @@ export function OrderBreakdown({
         />
       ))}
       <h2>Order total</h2>
-      <Totals {...quote} />
+      <Totals {...quote} label="Order totals" />
     </div>
   )
 }

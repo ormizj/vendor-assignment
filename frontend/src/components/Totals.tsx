@@ -1,12 +1,25 @@
 import type { Quote } from '../api/types'
 import { Money } from './Money'
 
-type TotalsProps = Pick<Quote, 'subtotal' | 'discounts' | 'discount_total' | 'total' | 'currency'>
+type TotalsProps = Pick<
+  Quote,
+  'subtotal' | 'discounts' | 'discount_total' | 'total' | 'currency'
+> & {
+  /** Names the group for assistive technology, for example "Cart totals". */
+  label: string
+}
 
 /** An order's or a quote's totals, with the server's discount summary (D-33). Nothing is added up here. */
-export function Totals({ subtotal, discounts, discount_total, total, currency }: TotalsProps) {
+export function Totals({
+  subtotal,
+  discounts,
+  discount_total,
+  total,
+  currency,
+  label,
+}: TotalsProps) {
   return (
-    <dl className="totals">
+    <dl className="totals" role="group" aria-label={label}>
       <div>
         <dt>Subtotal</dt>
         <dd>
