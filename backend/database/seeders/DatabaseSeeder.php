@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
+use App\Enums\SubOrderStatus;
 use App\Models\Category;
 use App\Models\Customer;
 use App\Models\Order;
@@ -62,17 +63,34 @@ class DatabaseSeeder extends Seeder
                 ]);
             }
 
-            $products[] = $product;
+            $products[$name] = $product;
         }
 
-        // Loyal: three prior orders, made by factories so seeding dispatches no jobs.
+        // Loyal: three prior orders, so she is loyal today (D-07). Each is one unit of a product no discount
+        // rule covers, from the vendor that sells it cheapest, at that price, so it is what the API would
+        // have placed. Built with factories, so seeding queues no job; the vendors were notified back then.
         $loyal = Customer::create(['name' => 'Dana Loyal']);
-        Order::factory()
-            ->count(3)
-            ->for($loyal)
-            ->recycle([$vendorA, $vendorB, $vendorC])
-            ->recycle($products)
-            ->create();
+        $priorOrders = [
+            // product, vendor, unit price in cents, days ago
+            ['Notebook', $vendorA, 500, 21],
+            ['Coffee mug', $vendorB, 1200, 14],
+            ['Desk lamp', $vendorC, 3200, 7],
+        ];
+
+        foreach ($priorOrders as [$name, $vendor, $price, $daysAgo]) {
+            $order = Order::factory()
+                ->for($loyal)
+                ->recycle($vendor)
+                ->recycle($products[$name])
+                ->create([
+                    'subtotal' => $price,
+                    'discount_total' => 0,
+                    'total' => $price,
+                    'created_at' => $now->subDays($daysAgo),
+                    'updated_at' => $now->subDays($daysAgo),
+                ]);
+            $order->subOrders()->update(['status' => SubOrderStatus::Notified]);
+        }
 
         Customer::create(['name' => 'Noah New']);
     }

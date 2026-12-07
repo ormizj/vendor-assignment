@@ -145,6 +145,11 @@ Every model has a factory. The seeders build the demo catalogue:
 - the products from the reference cart (§7)
 - a loyal customer (three seeded orders) and a new customer
 
+Dana's three prior orders are fixed, not random (D-39): one Notebook from Vendor A at 500, one Coffee mug
+from Vendor B at 1200 and one Desk lamp from Vendor C at 3200, placed 21, 14 and 7 days before seeding. Each
+is what the API would have placed then: the cheapest vendor, at its price, with no discount rule covering
+the product. Their sub-orders are `notified`.
+
 The seeded orders are created with factories, not through `OrderPlacer`, so seeding dispatches no jobs. The
 `Order` factory creates its sub-order and item too, so the rule that every order has at least one sub-order
 holds for the seeded orders as well. It builds them with `has()`, so the seeder's `recycle()` reaches the

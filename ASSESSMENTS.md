@@ -1219,3 +1219,43 @@ it is a new order.
   - Without a key, the same retry would place a duplicate order.
 - **Order of lines matters.** The same lines in another order are a different fingerprint, so the repeat
   gets 422. A real client resends the same body, so this only catches a client that rebuilt its cart.
+
+## D-39: The seeded prior orders are fixed and match the catalogue
+**Decision:** The seeder gives Dana Loyal three fixed prior orders. Each holds one unit of a product no
+discount rule covers, from the vendor that sells it cheapest, at that vendor's seeded price:
+| Order | Placed | Item | Vendor | Total |
+|---|---|---|---|---|
+| 1 | 21 days before seeding | Notebook ×1 (Stationery) | Vendor A | 500 |
+| 2 | 14 days before | Coffee mug ×1 (Home) | Vendor B | 1200 |
+| 3 | 7 days before | Desk lamp ×1 (Home) | Vendor C | 3200 |
+
+They are still built with factories, not through `OrderPlacer`, so seeding queues no job. Their sub-orders
+are marked `notified`, because their vendors were told when they were placed.
+
+**Context:** The audit found the seeded orders were random factory data. Each held one item of a random
+product from a random vendor, at a random total from $5 to $500. So `GET /api/orders/1` could show a vendor
+selling something it has no offer for (or the Wall clock, which has no offers), at a price no offer has, with
+a sub-order `pending` forever. The data also changed on every `migrate:fresh --seed`.
+
+**Real-world precedent:**
+- **Common practice splits the two jobs.** Factories make random data for tests. The data people read (a
+  demo, a screenshot, a README) is fixed, so everyone sees the same thing.
+- **This repo already does that** for the catalogue: every price, and every time used to break a tie, is
+  fixed in the seeder (D-35). Now the orders are fixed too, so the README can say "order 1 is a Notebook".
+
+**Options considered:**
+| Option | Verdict |
+|---|---|
+| **Fixed factory orders that match the catalogue (chosen)** | Deterministic and consistent with the live data. No job is queued. |
+| Place them through `PlaceOrder` | Every number is real by construction. But it queues three `NotifyVendorJob`s at seed time, so the first `queue:work` would log notifications nobody asked for. |
+| Keep the random orders | They only exist to make Dana loyal. But they're the first thing `GET /api/orders/1` shows. |
+
+**Why these three:** no discount rule covers Stationery or Home, and one unit is under the quantity threshold.
+So a stored total with no discounts is exactly what the API would have produced (before Dana was loyal:
+she had 0, 1 and 2 prior orders). Each comes from a different vendor, so all three vendors have an order
+history.
+
+**Trade-offs:** The orders are dated against the seed time, so their "21 days ago" moves with each reseed. If
+a seeded price changes, this table must change with it. Seeding still needs Faker (a dev dependency),
+because the factories fill their other columns with it.
+

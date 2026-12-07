@@ -40,7 +40,8 @@ php artisan queue:work
   - Ballpoint pens (id 5), an exact price tie between A and C that goes to Vendor C, which set that price
     first, despite A's lower id
   - Wall clock, which has no offers
-- **Customers:** Dana Loyal (id 1) has three prior orders, so she is loyal. Noah New (id 2) has none.
+- **Customers:** Dana Loyal (id 1) has three prior orders (ids 1 to 3: a Notebook, a Coffee mug and a Desk
+  lamp), so she is loyal. Noah New (id 2) has none. Orders you place start at id 4.
 
 ### Try the API
 The endpoints and response shapes are listed in
