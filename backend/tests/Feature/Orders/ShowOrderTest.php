@@ -151,6 +151,12 @@ describe('GET /api/orders/{order}', function () {
             ->assertExactJson(['message' => 'Order not found.']);
     });
 
+    it('answers an order id too large for an integer with a json 404, not a 500', function () {
+        getJson('/api/orders/99999999999999999999')
+            ->assertNotFound()
+            ->assertHeader('Content-Type', 'application/json');
+    });
+
     it('answers a non-numeric order id with a json 404', function () {
         getJson('/api/orders/abc')
             ->assertNotFound()

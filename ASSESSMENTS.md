@@ -687,7 +687,14 @@ replaces.
 **Decision:** `GET /api/orders/{id}` answers an unknown numeric id with 404 and
 `{"message": "Order not found."}`. `bootstrap/app.php` renders a `NotFoundHttpException` that wraps a
 `ModelNotFoundException` on `api/*` as `"<Model> not found."` (`class_basename`). The route only matches
-numeric ids (`whereNumber`), so `/api/orders/abc` gets Laravel's route-not-found 404, also as JSON.
+ids of 1 to 18 digits (`where('order', '[0-9]{1,18}')`), so `/api/orders/abc` gets Laravel's route-not-found
+404, also as JSON.
+
+**Why 18 digits:** every 18-digit number fits in a 64-bit integer (`PHP_INT_MAX` has 19 digits). The first
+version used `whereNumber`, which matches any run of digits, so `/api/orders/99999999999999999999` reached
+`OrderController::show(int $order)`, failed the `int` type with a `TypeError` and returned a 500 (with a stack
+trace in local debug mode). A later audit found it. Now such an id is a route 404, and `ShowOrderTest` pins
+it. Order ids come from an auto-increment, so 18 digits will never run out.
 
 **Context:** Laravel's default message is `No query results for model [App\Models\Order] 999`, even with
 `APP_DEBUG=false`. That leaks the namespace and class layout to any client, and it is not text an SPA can

@@ -51,7 +51,7 @@ The request body for both `/api/cart/quote` and `/api/orders`:
     - on `POST /api/orders`, an `Idempotency-Key` over 255 characters, or one already used with a different
       cart, which gets 422 on `idempotency_key` (D-38)
   - 404 for an unknown id, as `{ "message": "Order not found." }`; the model class is never named. A
-    non-numeric id never matches the route, so it gets the route-not-found 404 below
+    non-numeric id, or one longer than 18 digits, never matches the route, so it gets the route-not-found 404 below
   - 500 never leaks a stack trace (`APP_DEBUG=false` outside local)
   - 404 for an unknown `/api/*` route too, still as JSON, never an HTML page
 - The quote and order responses share the same shape for lines, discounts and sub-orders, so the review

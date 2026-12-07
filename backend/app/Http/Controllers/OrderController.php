@@ -27,7 +27,7 @@ final class OrderController extends Controller
         return $response;
     }
 
-    /** An unknown id is a JSON 404 (ModelNotFoundException); the route only accepts numeric ids. */
+    /** An unknown id is a JSON 404 (ModelNotFoundException); the route only accepts ids of 1 to 18 digits. */
     public function show(int $order): OrderResource
     {
         return new OrderResource(Order::query()->withDetails()->findOrFail($order));

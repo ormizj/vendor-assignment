@@ -549,7 +549,7 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
 | Status | When | Source |
 |---|---|---|
 | 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, an id or quantity that isn't a JSON integer (`"12"`, `12.0`, `true`; D-37), `items` empty, not a list (D-37) or over 500 lines (D-34), unknown `customer_id`; a subtotal over $999,999.99 on `items` (D-28); an `Idempotency-Key` over 255 characters, or reused with a different cart (D-38) | `CartRequest`, `PlaceOrderRequest`, `PlaceOrder`, using Laravel's standard `{message, errors}` shape |
-| 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, `whereNumber('order')`; JSON rendering in `bootstrap/app.php` |
+| 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id, one longer than 18 digits, or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, the route's `[0-9]{1,18}` constraint (D-27); JSON rendering in `bootstrap/app.php` |
 | 500 | An unexpected failure. The transaction rolls back and no job is queued | `APP_DEBUG=false` outside local, so no stack trace leaks |
 
 **One origin, no CORS (D-30):** the Vite dev server proxies `/api` to `http://localhost:8000`, and

@@ -14,4 +14,5 @@ Route::get('products', [ProductController::class, 'index']);
 Route::get('customers', [CustomerController::class, 'index']);
 Route::post('cart/quote', CartQuoteController::class);
 Route::post('orders', [OrderController::class, 'store']);
-Route::get('orders/{order}', [OrderController::class, 'show'])->whereNumber('order');
+// At most 18 digits, so the id always fits a 64-bit int; a longer one is a route 404, never a TypeError (D-27).
+Route::get('orders/{order}', [OrderController::class, 'show'])->where('order', '[0-9]{1,18}');
