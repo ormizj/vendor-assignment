@@ -488,3 +488,53 @@ nothing that doesn't trace), or as recording the same fact twice.
 
 **Trade-offs:** Adding a lifecycle later, such as payment or shipping, adds an `OrderStatus` enum and a
 column. That is a migration and a cast, with no pipeline change.
+
+## D-24: Discounts round to the nearest cent, half up, with no minimum
+**Decision:** `Money::percentOf` rounds to the nearest cent, and an exact half cent rounds up
+(`intdiv(cents × bp + 5000, 10000)`). A line discount is rounded once per line, on quantity × unit price.
+An order discount is rounded once on the order and then split exactly with `Money::allocate` (D-06). There
+is **no minimum discount** and no rounding up: a discount worth less than half a cent rounds to 0 (D-25
+says how that is shown).
+
+**Context:** Raised by the user while reviewing the engine: should a 5% discount on a 9¢ item, 0.45¢, round
+down to 0, or should a discount never round down and be at least 1¢? The customer pays 9¢ instead of the
+exact 8.55¢, because a fraction of a cent can't be charged.
+
+**Worked example** (5% = 500 bp):
+| Line | Exact | **Nearest, half up (chosen)** | Always up / 1¢ minimum | Always down |
+|---|---|---|---|---|
+| 1¢ | 0.05¢ | **0¢** | 1¢: the item is free | 0¢ |
+| 9¢ | 0.45¢ | **0¢** | 1¢ (11% off) | 0¢ |
+| 10¢ | 0.5¢ | **1¢** | 1¢ | 0¢ |
+| $10.01 | 50.05¢ | **50¢** | 51¢ | 50¢ |
+| $120.00 | 600¢ | **600¢** | 600¢ | 600¢ |
+
+The reference cart is the same under every option (all its discounts are whole cents): **28785**.
+
+**Real-world precedent** (read from source where available, December 2026):
+- **Magento 2:** `ByPercent` computes `(qty × price − prior discount) × percent` per line and rounds it with
+  PHP `round(x, 2)`, which rounds half away from zero (`PriceCurrency::round`). `DeltaPriceRound` carries
+  each item's rounding residue into the next item, so the items add up to the rounded total.
+- **WooCommerce:** `WC_Discounts::apply_coupon_percent` floors each item's discount, rounds the cart-level
+  discount once (`wc_round_discount`, mode `WC_DISCOUNT_ROUNDING_MODE`), then hands out the missing cents
+  one at a time until the items match that total.
+- **Shopify:** since a 2026 change, percentage discounts are calculated per unit. Staff examples show the
+  discount rounded down to the cent (4.699 → 4.69); the rule itself is not documented.
+- **commercetools:** the rounding mode is configurable per project and cart: half-even (default), half up
+  or half down.
+- None of these rounds a discount up, and none has a minimum discount.
+
+**Why:** Nearest-cent rounding is never more than half a cent from the advertised rate, and the exact-half
+case favours the customer. It is PHP's `round()` default and Magento's discount rounding, so a reviewer
+reads it without explanation. Rounding once per line (not per unit) is the more accurate choice: Shopify's
+per-unit change produced visible 1¢ differences for merchants.
+
+**Rejected:**
+- *Always round up, or a 1¢ minimum:* every discount exceeds its advertised rate, and on small amounts by a
+  lot (5% makes a 1¢ item free). No platform does it.
+- *Always round down* (Shopify per unit, WooCommerce per item before reconciliation): it consistently gives
+  the customer up to 1¢ less than advertised.
+- *Half-even (banker's rounding)*, commercetools' default: it removes the cumulative bias of half up over
+  many B2B lines, but exact halves are rare at retail scale and half up is what shoppers and PHP expect.
+  Switching would change only `Money::percentOf`.
+- *Per-unit rounding:* more rounding steps per line, and line totals that drift by a cent.

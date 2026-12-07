@@ -377,7 +377,7 @@ on the order, and then split into whole cents by `allocate`.
 
 | Method | Behaviour |
 |---|---|
-| `percentOf(int $cents, int $bp): int` | Rounds half up: `intdiv($cents * $bp + 5000, 10000)` |
+| `percentOf(int $cents, int $bp): int` | Rounds to the nearest cent, an exact half up: `intdiv($cents * $bp + 5000, 10000)`. There is no minimum, so 5% of 9¢ (0.45¢) is 0¢ (D-24) |
 | `allocate(int $amount, list<int> $weights): list<int>` | Largest-remainder method: floor each share `amount × wᵢ / Σw`, then give the leftover cents one at a time to the largest remainders, breaking ties by position. The result always sums to `amount`. If every weight is 0, every share is 0. |
 
 **Allocation leftover example:** `allocate(10, [1, 1, 1])` floors to `[3, 3, 3]`, which leaves 1 cent. The
