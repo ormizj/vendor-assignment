@@ -12,6 +12,9 @@ use InvalidArgumentException;
  */
 final class Money
 {
+    /** Every amount is in this currency's minor unit (cents); multi-currency is out of scope (D-02). */
+    public const string CURRENCY = 'USD';
+
     private const int BASIS_POINTS_PER_WHOLE = 10_000;
 
     /** Added before the integer division so that exactly half a cent rounds up. */

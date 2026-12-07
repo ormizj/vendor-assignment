@@ -273,7 +273,7 @@ which. The answer changes discounts, because quantity thresholds apply per line.
 `items: [{product_id: 3, quantity: 6}, {product_id: 3, quantity: 5}]`
 | Policy | Result |
 |---|---|
-| **Reject (chosen)** | 422, `errors: { "items.1.product_id": ["The items.1.product_id field has a duplicate value."] }` |
+| **Reject (chosen)** | 422, `errors: { "items.0.product_id": […], "items.1.product_id": ["The items.1.product_id field has a duplicate value."] }`: `distinct` flags every copy |
 | Merge | One line of 11 units, which crosses the threshold and gets 5% off |
 | Neither (two lines) | Two lines of 6 and 5 units and no discount: the same goods priced differently depending on how the request was written |
 
@@ -573,3 +573,25 @@ order and the UI with no effect on any total.
 
 **Trade-offs:** Today's rules are percentages of at most 100%, so the cap never changes the winner. The
 rule matters for a future fixed-amount rule, and a test fixes the behaviour now.
+
+## D-26: "Has an offer" is its own validation rule, not a second `exists`
+**Decision:** `CartRequest` checks that a product can be priced with a small `App\Rules\HasAvailableOffer`
+rule ("The product has no available offer."), after `exists:products,id`. The blueprint's first draft
+used `Rule::exists('vendor_offers', 'product_id')` with a custom message.
+
+**Context:** Laravel keys custom messages by attribute and rule name (`items.*.product_id.exists`). With two
+`exists` rules on the same field, one message serves both, so an unknown product id would wrongly say
+"has no available offer" instead of "The selected items.0.product_id is invalid."
+
+**Worked example:**
+| Input | Two `exists` rules + custom message | `HasAvailableOffer` (chosen) |
+|---|---|---|
+| `product_id: 999` (unknown) | "The product has no available offer." ✗ | "The selected items.0.product_id is invalid." |
+| a product with no offers | "The product has no available offer." | "The product has no available offer." |
+
+**Why:** Laravel's documented way to give one check its own message is a rule object. The class name also
+says what it checks, and `PriceResolver` uses the same message constant if an offer disappears between
+validation and pricing.
+
+**Trade-offs:** One more small class. It runs one `exists` query per line, like the `exists` rule it
+replaces.

@@ -169,6 +169,7 @@ backend/app/
 │   └── Rules/              QuantityThresholdDiscountRule, CategoryDiscountRule, LoyaltyCustomerDiscountRule
 ├── Data/                   readonly DTOs: CartInput, CartLine, PricedLine, Quote, QuotedSubOrder, QuotedLine
 ├── Enums/                  SubOrderStatus, DiscountScope
+├── Rules/HasAvailableOffer.php  validation: the product has at least one offer (D-26)
 ├── Support/Money.php       the only rounding and allocation code
 ├── Jobs/NotifyVendorJob.php
 ├── Models/                 Vendor, Category, Product, VendorOffer, Customer, Order, SubOrder,
@@ -188,13 +189,14 @@ One FormRequest serves both cart endpoints, so the quote and the order accept ex
 |---|---|
 | `customer_id` | `required`, `integer`, `exists:customers,id` |
 | `items` | `required`, `array`, `min:1` |
-| `items.*.product_id` | `bail`, `required`, `integer`, `distinct` (duplicates are rejected, D-14), `exists:products,id`, and `Rule::exists('vendor_offers', 'product_id')` with the message "has no available offer" |
+| `items.*.product_id` | `bail`, `required`, `integer`, `distinct` (duplicates are rejected, D-14), `exists:products,id`, and the `HasAvailableOffer` rule with the message "has no available offer" (D-26) |
 | `items.*.quantity` | `required`, `integer`, `min:1`, `max:9999`. The cap keeps `quantity × price × basis points` well inside 64-bit integers, so an absurd cart is a 422, never an overflow and a 500 (D-21) |
 
 `bail` stops at the first failing rule, so each bad `product_id` gets exactly one message. Examples:
 - an unknown id: `"items.0.product_id": ["The selected items.0.product_id is invalid."]`
 - a product with no offers: `"items.0.product_id": ["The product has no available offer."]`
-- a repeated id: `"items.1.product_id": ["The items.1.product_id field has a duplicate value."]`
+- a repeated id: every copy is flagged, so lines 0 and 1 of `[3, 3]` both get it, for example
+  `"items.1.product_id": ["The items.1.product_id field has a duplicate value."]`
 
 `toCartInput()` returns `CartInput { int $customerId; list<CartLine> $lines }`, where
 `CartLine { int $productId; int $quantity }` keeps the cart order. Everything after this point works

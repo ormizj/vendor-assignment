@@ -22,7 +22,7 @@ The request body for both `/api/cart/quote` and `/api/orders`:
 - Responses always come from API Resources, wrapped in `data` (Laravel's default).
 - **Errors** use Laravel's standard shape, `{ "message": "...", "errors": { "items.0.quantity": ["..."] } }`.
   The status codes are:
-  - 422 for validation failures: an empty `items`, a quantity that is not an integer of at least 1, an
+  - 422 for validation failures: an empty `items`, a quantity that is not an integer from 1 to 9999 (D-21), an
     unknown `customer_id` or `product_id`, a product with no offers, and a `product_id` that appears twice
     in `items` (rejected, not merged; ASSESSMENTS.md D-14)
   - 404 for an unknown id

@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Requests;
+
+use App\Data\CartInput;
+use App\Data\CartLine;
+use App\Rules\HasAvailableOffer;
+use Illuminate\Foundation\Http\FormRequest;
+
+/**
+ * The cart, shared by POST /api/cart/quote and POST /api/orders so both accept exactly the same input
+ * (docs/BACKEND-ARCHITECTURE.md §5.1).
+ */
+class CartRequest extends FormRequest
+{
+    /** @return array<string, mixed> */
+    public function rules(): array
+    {
+        return [
+            'customer_id' => ['required', 'integer', 'exists:customers,id'],
+            'items' => ['required', 'array', 'min:1'],
+            // bail: each bad product id gets exactly one message. A repeated id is rejected, not merged (D-14).
+            'items.*.product_id' => ['bail', 'required', 'integer', 'distinct', 'exists:products,id', new HasAvailableOffer],
+            // The cap keeps quantity × price × basis points far inside 64-bit integers (D-21).
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:9999'],
+        ];
+    }
+
+    /** The validated cart as a typed DTO; lines keep the order the client sent. */
+    public function toCartInput(): CartInput
+    {
+        $lines = [];
+
+        foreach ($this->array('items') as $item) {
+            $lines[] = new CartLine((int) $item['product_id'], (int) $item['quantity']);
+        }
+
+        return new CartInput($this->integer('customer_id'), $lines);
+    }
+}
