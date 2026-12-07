@@ -22,7 +22,8 @@ The request body for both `/api/cart/quote` and `/api/orders`:
 - Responses always come from API Resources, wrapped in `data` (Laravel's default).
 - **Errors** use Laravel's standard shape, `{ "message": "...", "errors": { "items.0.quantity": ["..."] } }`.
   The status codes are:
-  - 422 for validation failures, including a product with no offers
+  - 422 for validation failures, including a product with no offers and a `product_id` that appears
+    twice in `items` (rejected, not merged; ASSESSMENTS.md D-14)
   - 404 for an unknown id
   - 500 never leaks a stack trace (`APP_DEBUG=false` outside local)
 - The quote and order responses share the same shape for lines, discounts and sub-orders, so the review

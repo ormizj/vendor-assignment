@@ -43,13 +43,14 @@ The reasoning behind each decision is in `ASSESSMENTS.md`.
 | | Backend (`cd backend`) | Frontend (`cd frontend`) |
 |---|---|---|
 | Install | `composer install && cp .env.example .env && php artisan key:generate` | `npm install` |
-| DB | `php artisan migrate:fresh --seed` | — |
+| DB | `touch database/database.sqlite && php artisan migrate:fresh --seed` | — |
 | Run | `php artisan serve` · `php artisan queue:work` | `npm run dev` |
 | Test | `php artisan test` | `npm test -- --run` |
 | Quality | `vendor/bin/pint --test` · `vendor/bin/phpstan analyse` | `npm run lint` · `npm run typecheck` · `npm run build` |
 
-The apps aren't scaffolded yet. When they are, keep this table and `README.md` in step with the real
-scripts.
+PHP 8.4 and Composer come from php.new (`~/.config/herd-lite/bin`); add that directory to `PATH` if a
+shell can't find `php`. The backend is scaffolded (Laravel 13, Pest, SQLite); the frontend isn't yet. Keep
+this table and `README.md` in step with the real scripts.
 
 ## Agents
 The subagents are in `.claude/agents/`. The reasoning behind the roster is in `ASSESSMENTS.md` D-12.

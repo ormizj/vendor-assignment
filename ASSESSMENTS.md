@@ -227,3 +227,56 @@ its own assumptions, and it fills up with noisy logs.
 **Trade-offs:** Nine small files to maintain. Each agent points to the rule files instead of copying them,
 so a rule change needs no agent edits. Delegating has a context cost: an agent knows only its brief. That
 is why the builders are reserved for well-scoped tasks.
+
+## D-13: Laravel 13 skeleton, SQLite, and API routing without Sanctum
+**Decision:** The backend starts from the default Laravel 13 skeleton (`laravel new --pest
+--database=sqlite`), committed unchanged, and then pruned in a separate commit. It uses SQLite and the
+`database` queue driver. We register `routes/api.php` in `bootstrap/app.php` by hand instead of running
+`php artisan install:api`.
+
+**Context:** Reviewers need to run the app with as little setup as possible. The UI is a separate SPA
+(D-01), and the assignment has no authentication.
+
+**Options considered:**
+- SQLite and the `database` queue (Laravel's defaults), MySQL or PostgreSQL, Redis for the queue
+- `install:api`, or registering the API routes by hand
+- keeping the skeleton's Vite, Tailwind and welcome page, or removing them
+
+**Why:**
+- SQLite and the `database` queue need no server, so setup is a file and a migration. Laravel ships
+  both as defaults, so nothing is unusual.
+- `install:api` also installs Sanctum, a token-authentication package we would never call. Registering
+  the routes file is the one line of it we need.
+- The skeleton's frontend assets would be dead code next to the real SPA. Committing the skeleton
+  unchanged first means the history shows exactly what we removed. The skeleton's `CLAUDE.md` and
+  `AGENTS.md` only bootstrap Laravel Boost; our agent guidance is the root `CLAUDE.md` (D-11), so they
+  were removed too.
+
+**Trade-offs:** SQLite serialises writes, which is irrelevant for a demo. The domain code uses only
+standard Eloquent, so switching to MySQL or PostgreSQL is a `.env` change.
+
+## D-14: A cart that repeats a product is rejected with 422
+**Decision:** `POST /api/cart/quote` and `POST /api/orders` reject a cart in which a `product_id`
+appears more than once, using Laravel's `distinct` validation rule. They don't merge the lines.
+
+**Context:** `20-laravel.md` requires us to either combine duplicates or reject them, and to document
+which. The answer changes discounts, because quantity thresholds apply per line.
+
+**Worked example** (the quantity rule gives 5% at 10 or more units):
+`items: [{product_id: 3, quantity: 6}, {product_id: 3, quantity: 5}]`
+| Policy | Result |
+|---|---|
+| **Reject (chosen)** | 422, `errors: { "items.1.product_id": ["The items.1.product_id field has a duplicate value."] }` |
+| Merge | One line of 11 units, which crosses the threshold and gets 5% off |
+| Neither (two lines) | Two lines of 6 and 5 units and no discount: the same goods priced differently depending on how the request was written |
+
+**Real-world precedent:** Shopify's storefront `/cart/add.js` merges a repeated variant into one line,
+because it is an *add to cart* call that runs many times. An order-creation API receives the whole cart
+at once, so a repeated product is a client error; validating a normalised cart is the usual approach.
+
+**Why:** Our SPA cart is already keyed by product, so a duplicate can only come from a client bug.
+Rejecting it surfaces that bug, and it keeps one request mapped to one unambiguous price. Merging would
+add a normalisation step whose only job is to hide that bug.
+
+**Trade-offs:** A third-party client has to merge its own lines first. The error message names the
+offending index, so the fix is obvious.
