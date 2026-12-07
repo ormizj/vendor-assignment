@@ -1,0 +1,44 @@
+---
+paths:
+  - "frontend/**"
+---
+
+# React frontend
+
+## Tooling
+- Vite + React + **TypeScript with `strict: true`**. Never use `any` (use `unknown` and narrow it), and add
+  no `@ts-ignore` without a comment explaining why.
+- ESLint (including the react-hooks rules) and Prettier must be clean.
+- Keep dependencies minimal. Add one only with a one-line reason in the commit body.
+
+## Structure
+```
+src/
+  api/          client.ts (the only place that calls fetch), types.ts (mirror the Laravel Resources)
+  features/
+    products/   product list, best-offer display
+    cart/       cart state (reducer + context), cart view, quantity controls
+    checkout/   customer picker, review step (calls /cart/quote), submit
+    orders/     created-order view with vendor sub-orders
+  components/   shared presentational pieces (Money, Spinner, ErrorMessage, ...)
+  lib/          formatMoney and other pure helpers
+```
+
+## Rules
+- **All HTTP goes through `api/client.ts`.** It returns typed data and throws a typed `ApiError` that carries
+  the Laravel `message` and `errors`. Components and hooks never call `fetch`.
+- **Never calculate money.** Prices, discounts and totals come from the API, through the quote endpoint for
+  the review step and the order response afterwards. `formatMoney(cents, currency)` is the only money helper.
+- **Cart state:** use a reducer with context. Quantities are whole numbers of at least 1. Removing an item is
+  an explicit action, not quantity 0.
+- **Every async view handles loading, error and empty states.** A failed request shows the message and,
+  where it makes sense, a retry.
+- **The submit button is disabled while the request is pending,** so the customer can't place an order
+  twice. Show 422 validation errors next to the relevant line where possible.
+- **The review step** shows each line's selected vendor, unit price, applied discounts (with labels), line
+  total, vendor grouping and grand total, all taken from the quote response.
+- **After submitting,** show the created order: its id, totals, and each vendor sub-order with its items
+  and status.
+- **Accessibility and style:** use semantic HTML (`button`, `table`, `form`, `label`), keep everything
+  keyboard-usable, and keep styling minimal and consistent. Function components and hooks only. Name files
+  after their main export.

@@ -1,0 +1,48 @@
+---
+paths:
+  - "backend/**"
+---
+
+# Laravel conventions
+
+## PHP style
+- Every PHP file starts with `declare(strict_types=1);`.
+- Type every property, parameter and return. Use `readonly` classes or properties for DTOs and value objects
+  (for example `CartLine`, `PricedLine` and `AppliedDiscount`).
+- Use backed enums for statuses and fixed sets, such as `OrderStatus`, `SubOrderStatus` and `DiscountScope`.
+  Never use string literals for them.
+- Formatting must be Pint-clean (`vendor/bin/pint`). Static analysis must be Larastan-clean at level 6 or
+  higher (`vendor/bin/phpstan`).
+
+## Where code goes
+- **Controllers are thin:** they get a FormRequest, call one service or action, and return a Resource. They
+  contain no business logic and no queries.
+- **FormRequests** validate all input. That covers existence (`exists:products,id`), integer quantities of
+  at least 1, and no duplicate product ids. Combine duplicates or reject them, and document which.
+- **API Resources** shape every response. Never return a raw model or array from a controller.
+- **Business logic** lives in `app/Services` or `app/Actions`. **Models** contain only relations, casts,
+  scopes and accessors.
+- `Model::shouldBeStrict(! app()->isProduction())` goes in `AppServiceProvider`, so lazy loading, missing
+  attributes and silent mass-assignment drops fail loudly.
+
+## Data and queries
+- **Lowest-price selection:** fetch the offers for all cart products in **one query** (`whereIn`). Pick the
+  minimum price per product, and break ties deterministically by **lowest vendor id**. The tie-break is
+  covered by a test.
+- Eager-load everything a Resource touches (`with`, `withCount`). There must be no N+1 queries.
+- Order items **snapshot** `vendor_id`, `unit_price`, `line_subtotal`, `discount_total` and `line_total` at
+  the time of the order. A later change to an offer must never change a past order.
+- Create the Order, SubOrders and OrderItems inside **`DB::transaction()`**. Dispatch jobs **after commit**
+  (see `40-jobs-queue.md`).
+
+## Schema
+- Every relation has a foreign key constraint, and every lookup column has an index.
+- Vendor offers have `unique(product_id, vendor_id)`.
+- Money columns are integer cents (`unsignedBigInteger`), never `float` or `double`.
+- Provide factories for every model. The seeders build a realistic demo: several vendors per product with
+  overlapping prices (including one tie), at least two categories, a loyal customer and a new customer.
+
+## Configuration
+- Tunable numbers live in `config/discounts.php`: thresholds, basis points, the loyalty minimum and the
+  category map. No magic numbers in classes.
+- Read configuration only with `config()`, never `env()` outside config files.
