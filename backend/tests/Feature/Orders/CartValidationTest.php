@@ -16,6 +16,7 @@ use function Pest\Laravel\postJson;
 */
 dataset('cart endpoints', [
     'quote' => '/api/cart/quote',
+    'order' => '/api/orders',
 ]);
 
 /**

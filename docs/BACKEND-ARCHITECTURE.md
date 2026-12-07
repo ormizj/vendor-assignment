@@ -267,9 +267,14 @@ Inside a single `DB::transaction()`:
 3. Call `NotifyVendorJob::dispatch($subOrder)->afterCommit()` for each sub-order. The jobs are queued only
    if the transaction commits. On a rollback, no job ever exists (D-08).
 
-`PlaceOrder` then returns the order with everything `OrderResource` touches eager-loaded:
-`customer`, `subOrders.vendor`, `subOrders.items.product.category` and `subOrders.items.discounts`.
+`PlaceOrder` then reads the committed order back through the `Order::withDetails()` scope, so the response
+shows the stored snapshots. The scope eager-loads everything `OrderResource` touches: `customer`,
+`subOrders.vendor`, `subOrders.items.product.category` and `subOrders.items.discounts`, with sub-orders by
+vendor id and items and discounts by id (the quote's order). `GET /api/orders/{id}` uses the same scope.
 `Model::shouldBeStrict()` turns any missed relation into an exception, not an N+1 query.
+
+Every amount and discount label on an order is a snapshot. Product, category and vendor **names** are read
+live through the relations; 20-laravel.md requires snapshots for the money fields and `vendor_id`.
 
 **Prices are recalculated at placement (D-17).** The order runs the pipeline against live offers. It never
 trusts numbers from the client or from an earlier quote.
@@ -279,7 +284,7 @@ trusts numbers from the client or from an earlier quote.
 - `public int $tries = 3; public array $backoff = [10, 60];`
 - `handle()`:
   1. Reload the sub-order. If its status is already `Notified`, return. This makes the job idempotent.
-  2. Load `vendor`, `order` and the item count.
+  2. Load `vendor` and the item count (`withCount('items')`).
   3. Call `Log::info('Vendor notified of sub-order', [order_id, sub_order_id, vendor_id, vendor_name,
      item_count, total])`. This goes to the default `stack` channel, so it lands in
      `storage/logs/laravel.log`.
@@ -485,7 +490,7 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
 | Status | When | Source |
 |---|---|---|
 | 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, empty `items`, unknown `customer_id` | `CartRequest`, using Laravel's standard `{message, errors}` shape |
-| 404 | Unknown order id, or an unknown `/api/*` route | Route model binding; JSON rendering in `bootstrap/app.php` |
+| 404 | Unknown or non-numeric order id (`{"message": "Order not found."}`, never the model class), or an unknown `/api/*` route | `findOrFail` and `whereNumber`; JSON rendering in `bootstrap/app.php` |
 | 500 | An unexpected failure. The transaction rolls back and no job is queued | `APP_DEBUG=false` outside local, so no stack trace leaks |
 
 **CORS:** the SPA's dev server is on a different origin (D-01). Laravel's built-in `HandleCors` middleware
@@ -516,10 +521,11 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 2 orders and true at 3 |
 | `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order |
 | `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API (§6.3) |
-| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100) |
+| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); a leftover cent split across vendor sub-orders; price snapshots; loyalty from prior orders only |
 | `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset |
 | `tests/Feature/Orders/QuoteCartTest.php` | the quote matches the placed order exactly and writes no rows |
-| `tests/Feature/Orders/ShowOrderTest.php` | the order shape; 404 for an unknown id |
+| `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way writes nothing and notifies nobody, which fails without `afterCommit()` or without the transaction |
+| `tests/Feature/Orders/ShowOrderTest.php` | the order shape; a JSON 404 "Order not found." for an unknown id |
 | `tests/Feature/CatalogTest.php` | products with their best offer (including `null`); customers with `orders_count` and `is_loyal` |
 | `tests/Feature/Jobs/NotifyVendorJobTest.php` | `handle()` logs the message and context (`Log::spy()`); a second run is a no-op (it needs a persisted `SubOrder`) |
 | `tests/Feature/ApiErrorsTest.php` | (existing) JSON 404 for an unknown API route |

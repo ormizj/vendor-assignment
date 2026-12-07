@@ -14,6 +14,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * The part of an order one vendor fulfils. Money columns are integer cents.
+ *
+ * @property SubOrderStatus $status cast from the string column; the notify job's idempotency flag
  */
 #[Fillable(['order_id', 'vendor_id', 'status', 'subtotal', 'discount_total', 'total'])]
 class SubOrder extends Model

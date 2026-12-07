@@ -74,6 +74,27 @@ function quoteRowCounts(): array
         ->all();
 }
 
+/**
+ * Removes the keys only a placed order has: id, placed_at, sub_orders[].id, sub_orders[].status.
+ *
+ * @param  array<string, mixed>  $order
+ * @return array<string, mixed>
+ */
+function quoteWithoutOrderOnlyKeys(array $order): array
+{
+    unset($order['id'], $order['placed_at']);
+
+    /** @var list<array<string, mixed>> $subOrders */
+    $subOrders = $order['sub_orders'];
+    $order['sub_orders'] = array_map(function (array $subOrder): array {
+        unset($subOrder['id'], $subOrder['status']);
+
+        return $subOrder;
+    }, $subOrders);
+
+    return $order;
+}
+
 describe('POST /api/cart/quote', function () {
     it('prices the reference cart to the exact cent: 28785 in total, Vendor A 11685, Vendor B 17100', function () {
         $catalogue = quoteReferenceCatalogue();
@@ -166,6 +187,17 @@ describe('POST /api/cart/quote', function () {
             ->and($before['order_item_discounts'])->toBe(0)
             ->and($before['jobs'])->toBe(0);
         Queue::assertNothingPushed();
+    });
+
+    it('returns the same numbers as the order placed from the same cart', function () {
+        Queue::fake();
+        $payload = quoteReferencePayload(quoteReferenceCatalogue());
+
+        $quote = postJson('/api/cart/quote', $payload)->assertOk()->json('data');
+        $order = postJson('/api/orders', $payload)->assertCreated()->json('data');
+
+        expect(quoteWithoutOrderOnlyKeys($order))->toBe($quote)
+            ->and($quote['total'])->toBe(28785);
     });
 
     it('gives a customer who is not loyal no loyalty discount', function () {

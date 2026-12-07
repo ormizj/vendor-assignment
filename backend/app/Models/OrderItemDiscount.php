@@ -14,6 +14,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * One discount applied to one order item, kept so the order can show what was applied and why.
+ *
+ * @property DiscountScope $scope cast from the string column
  */
 #[Fillable(['order_item_id', 'rule_key', 'label', 'scope', 'amount'])]
 #[WithoutTimestamps]

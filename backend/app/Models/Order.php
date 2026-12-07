@@ -6,6 +6,7 @@ namespace App\Models;
 
 use Database\Factories\OrderFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -30,6 +31,24 @@ class Order extends Model
     public function subOrders(): HasMany
     {
         return $this->hasMany(SubOrder::class);
+    }
+
+    /**
+     * Everything OrderResource renders, eager-loaded: used after placing an order and by
+     * GET /api/orders/{id}. Strict mode turns a missed relation into an exception, never an N+1 query.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeWithDetails(Builder $query): void
+    {
+        $query->with([
+            'customer',
+            'subOrders' => fn ($subOrders) => $subOrders->orderBy('vendor_id'),
+            'subOrders.vendor',
+            'subOrders.items' => fn ($items) => $items->orderBy('id'),
+            'subOrders.items.product.category',
+            'subOrders.items.discounts' => fn ($discounts) => $discounts->orderBy('id'),
+        ]);
     }
 
     /** @return array<string, string> */

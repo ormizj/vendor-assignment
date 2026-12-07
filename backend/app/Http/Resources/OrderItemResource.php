@@ -6,19 +6,39 @@ namespace App\Http\Resources;
 
 use App\Data\QuotedLine;
 use App\Discounts\AppliedDiscount;
+use App\Models\OrderItem;
+use App\Models\OrderItemDiscount;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * One line of a quote or an order. Money is integer cents.
+ * One line of a quote (QuotedLine) or of a placed order (OrderItem, read from its stored snapshot).
+ * Money is integer cents.
  *
- * @property-read QuotedLine $resource
+ * @property-read QuotedLine|OrderItem $resource
  */
 class OrderItemResource extends JsonResource
 {
     /** @return array<string, mixed> */
     public function toArray(Request $request): array
     {
+        if ($this->resource instanceof OrderItem) {
+            $item = $this->resource;
+
+            return self::shape(
+                productId: $item->product->id,
+                productName: $item->product->name,
+                categorySlug: $item->product->category->slug,
+                categoryName: $item->product->category->name,
+                quantity: $item->quantity,
+                unitPrice: $item->unit_price,
+                lineSubtotal: $item->line_subtotal,
+                discountTotal: $item->discount_total,
+                lineTotal: $item->line_total,
+                discounts: $item->discounts->all(),
+            );
+        }
+
         $quoted = $this->resource;
         $line = $quoted->line;
 
@@ -39,7 +59,7 @@ class OrderItemResource extends JsonResource
     /**
      * The one list of item keys, shared by the quote and the placed order (70-api-contract.md).
      *
-     * @param  list<AppliedDiscount>  $discounts
+     * @param  list<AppliedDiscount|OrderItemDiscount>  $discounts
      * @return array<string, mixed>
      */
     protected static function shape(
