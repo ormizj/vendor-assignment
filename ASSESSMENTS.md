@@ -182,10 +182,48 @@ the cart reducer and the submit flow.
 bonus list: vendor grouping, lowest price, discounts and job dispatching.
 
 ## D-11: AI tooling committed with the submission
-**Decision:** We commit `.claude/` (the rules, skills and settings), `.mcp.json` and `CLAUDE.md`.
+**Decision:** We commit `.claude/` (the rules, skills, subagents and settings), `.mcp.json` and
+`CLAUDE.md`.
 
 **Why:** It shows reviewers how AI assistance was constrained: the coding standards, the definition of done
 and the commit discipline.
 
 **Trade-offs:** The repository contains some files that aren't part of the application. They are isolated in
 dotfiles.
+
+## D-12: Subagent roster, split by concern
+**Decision:** We define nine project subagents in `.claude/agents/`:
+- **Builders:** `backend-builder` and `frontend-builder`
+- **Spec-first test writer:** `test-author`
+- **Runners:** `checks-runner` and `e2e-smoke`
+- **Read-only reviewers,** each owning one concern: `money-auditor`, `contract-sync`,
+  `conventions-reviewer` and `requirements-auditor`
+
+**Context:** The project's priorities are correctness, then clarity, then tests. The definition of done
+needs several check suites plus a browser smoke test. A single context doing everything tends to anchor on
+its own assumptions, and it fills up with noisy logs.
+
+**Options considered:**
+- one generic reviewer agent
+- relying only on the built-in `/code-review`
+- reviewers split by concern (chosen)
+
+**Why:**
+- **Reviewers split by concern** give each agent a short, checkable list that doesn't overlap with the
+  others: money math, contract sync, conventions, requirement traceability. A generic reviewer spreads its
+  attention thin. The built-in `/code-review` doesn't know the project rules, such as the reference cart
+  or the change discipline in `70-api-contract.md`.
+- **`test-author` writes tests from the spec** (`ASSIGNMENT.md`, `50-testing.md`, the reference cart) before
+  reading the implementation. Expected values therefore come from the requirements, not from what the code
+  happens to compute.
+- **Policy questions go back to the main thread.** Subagents can't ask the user, so an agent stops and
+  returns a `DECISION NEEDED` block with the options, precedent and a worked example. The user decides, as
+  required by `00-mission.md`.
+- **Model choice follows the stakes:** opus for the correctness audits and test authoring, sonnet for the
+  rule-driven reviews and the smoke test, haiku for the mechanical `checks-runner`. The builders inherit
+  the main session's model.
+- **Committing stays in the main thread** (`/commit`), so the history stays atomic and reviewed.
+
+**Trade-offs:** Nine small files to maintain. Each agent points to the rule files instead of copying them,
+so a rule change needs no agent edits. Delegating has a context cost: an agent knows only its brief. That
+is why the builders are reserved for well-scoped tasks.

@@ -51,6 +51,30 @@ The reasoning behind each decision is in `ASSESSMENTS.md`.
 The apps aren't scaffolded yet. When they are, keep this table and `README.md` in step with the real
 scripts.
 
+## Agents
+The subagents are in `.claude/agents/`. The reasoning behind the roster is in `ASSESSMENTS.md` D-12.
+
+| Agent | Kind | Delegate when |
+|---|---|---|
+| `backend-builder` | writes `backend/` | a well-scoped backend task, run in parallel with `frontend-builder` once the contract is fixed |
+| `frontend-builder` | writes `frontend/` | a well-scoped frontend task |
+| `test-author` | writes tests | a feature needs its required coverage. Tests are written from the spec, not from the code |
+| `checks-runner` | runs checks | after any code change, before saying "done" or committing |
+| `e2e-smoke` | browser + log | after any UI change: Playwright flow plus `NotifyVendorJob` log lines |
+| `money-auditor` | read-only | pricing, discount, total or money-display code changed |
+| `contract-sync` | read-only | an endpoint, FormRequest, Resource or `api/types.ts` changed |
+| `conventions-reviewer` | read-only | a feature is implemented, before committing it |
+| `requirements-auditor` | read-only | at milestones and before submission |
+
+**Usual sequence:**
+1. Build.
+2. Run `checks-runner`, then `e2e-smoke` if the UI changed.
+3. Run the relevant reviewers in parallel.
+4. Run `/commit`.
+
+Agents never commit, and never decide policy. An agent's `DECISION NEEDED` block goes to the user, following
+the policy-choice agreement below.
+
 ## Working agreements
 - **Done means checks were run,** following `80-workflow.md`, and you report the real output. For UI
   changes, also smoke-test the flow with the Playwright MCP.

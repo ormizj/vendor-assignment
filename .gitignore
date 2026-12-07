@@ -31,6 +31,9 @@ Homestead.json
 .phpactor.json
 auth.json
 
+# Playwright MCP output (smoke-test screenshots and snapshots)
+.playwright-mcp/
+
 # IDE
 .idea/
 .vscode/
