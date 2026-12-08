@@ -39,13 +39,14 @@ src/
 - **Every async view handles loading, error and empty states.** A failed request shows the message and,
   where it makes sense, a retry.
 - **The submit button is disabled while the request is pending,** so the customer can't place an order
-  twice, and so is the header's customer picker (D-47). Show 422 validation errors next to the relevant
-  line where possible.
+  twice, and so are the header's customer picker and the cart's Add, quantity and Remove controls (D-47).
+  Show 422 validation errors next to the relevant line where possible.
 - **Send an `Idempotency-Key` with the order.** The first submit of a cart makes one key with
   `crypto.randomUUID()` and keeps it as the cart's `checkout_key`. Every retry of that cart sends it, so
   retrying after a timeout or a network error can't place a second order (D-38). Any change to the cart or
   the customer clears the key, and so does a successful order. A failed submit's message is shown only
-  while the cart still holds the key it was sent with (D-47).
+  while the cart still holds the key it was sent with (D-47). A cart that holds the key of an attempt that
+  was never confirmed says so, with a link to the review (D-47).
 - **The review step** shows each line's selected vendor, unit price, applied discounts (with labels), line
   total, vendor grouping and grand total, all taken from the quote response.
 - **After submitting,** show the created order: its id, totals, and each vendor sub-order with its items

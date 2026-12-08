@@ -9,7 +9,7 @@ import {
   referenceCart,
   referenceQuote,
 } from '../../test/fixtures'
-import { renderApp, storeCart } from '../../test/renderApp'
+import { renderApp, storeCart, storedCart } from '../../test/renderApp'
 
 beforeEach(() => {
   vi.spyOn(api, 'getProducts').mockResolvedValue(products)
@@ -250,5 +250,31 @@ describe('the priced cart', () => {
     expect(within(pens).getByText('10+ units −5%').parentElement).toHaveTextContent('−$2.00')
     expect(within(pens).getByText(/Line total/)).toHaveTextContent('$38.00')
     expect(within(summary).getByText('Total').nextSibling).toHaveTextContent('$38.00')
+  })
+
+  it('keeps an unconfirmed order in view after a reload, until the cart changes', async () => {
+    vi.spyOn(api, 'quoteCart').mockResolvedValue(referenceQuote)
+    // The page was reloaded while the order was being placed: its key was saved (D-45), but its outcome
+    // was never seen.
+    storeCart({ ...referenceCart, checkout_key: '0b6f2c1e-9a4d-4c3b-8e7f-5d2a1b0c9e8f' })
+    const { user } = renderApp()
+
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent(
+      "We couldn't confirm your order. Retrying is safe: it won't be placed twice.",
+    )
+    expect(within(notice).getByRole('link', { name: 'Review and retry' })).toHaveAttribute(
+      'href',
+      '/review',
+    )
+
+    // A changed cart is a new order under a new key (D-38), so the notice no longer applies. The line
+    // takes its name from the catalogue, which may still be loading.
+    await user.click(
+      await screen.findByRole('button', { name: 'Increase quantity of USB-C cable' }),
+    )
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(storedCart()).toMatchObject({ checkout_key: null })
   })
 })

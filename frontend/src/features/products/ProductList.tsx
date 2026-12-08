@@ -6,13 +6,16 @@ import { Spinner } from '../../components/Spinner'
 import { CATALOGUE_CURRENCY } from '../../lib/formatMoney'
 import type { RequestState } from '../../lib/useRequest'
 import { useCart } from '../cart/useCart'
+import { usePlaceOrder } from '../checkout/usePlaceOrder'
 
 /**
  * The catalogue with each product's winning offer: the vendor and unit price an order would be charged
- * (ASSESSMENTS.md D-32). A product nobody sells is listed but can't be added.
+ * (ASSESSMENTS.md D-32). A product nobody sells is listed but can't be added, and nothing can be added
+ * while an order is being placed (D-47).
  */
 export function ProductList({ products }: { products: RequestState<Product[]> }) {
   const { dispatch } = useCart()
+  const { isPending: isPlacingOrder } = usePlaceOrder()
   const { data, error, isLoading, reload } = products
 
   if (error !== undefined) {
@@ -59,6 +62,7 @@ export function ProductList({ products }: { products: RequestState<Product[]> })
                 <button
                   type="button"
                   aria-label={`Add ${product.name} to cart`}
+                  disabled={isPlacingOrder}
                   onClick={() => dispatch({ type: 'add', productId: product.id })}
                 >
                   Add

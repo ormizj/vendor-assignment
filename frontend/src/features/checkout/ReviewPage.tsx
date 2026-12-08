@@ -7,7 +7,7 @@ import { PageHeading } from '../../components/PageHeading'
 import { Spinner } from '../../components/Spinner'
 import { useCart } from '../cart/useCart'
 import { useChosenCustomer, useCustomers } from './useCustomers'
-import { usePlaceOrder } from './usePlaceOrder'
+import { UNCONFIRMED_ORDER_TITLE, usePlaceOrder } from './usePlaceOrder'
 import { quoteInput, useQuote } from './useQuote'
 import { errorsByProduct } from './validationErrors'
 
@@ -124,7 +124,7 @@ function SubmitError({ error, onRetry }: { error: ApiError; onRetry: () => void 
   return (
     <ErrorMessage
       error={error}
-      title="We couldn't confirm your order. Retrying is safe: it won't be placed twice."
+      title={UNCONFIRMED_ORDER_TITLE}
       onRetry={onRetry}
       retryLabel="Retry placing the order"
     />

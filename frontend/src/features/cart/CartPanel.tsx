@@ -8,6 +8,7 @@ import { Spinner } from '../../components/Spinner'
 import { Totals } from '../../components/Totals'
 import { CATALOGUE_CURRENCY } from '../../lib/formatMoney'
 import { useChosenCustomer, useCustomers } from '../checkout/useCustomers'
+import { UNCONFIRMED_ORDER_TITLE, usePlaceOrder } from '../checkout/usePlaceOrder'
 import { quoteInput, useQuote } from '../checkout/useQuote'
 import { errorsForCart, errorsForLine } from '../checkout/validationErrors'
 import { QuantityControl } from './QuantityControl'
@@ -33,14 +34,22 @@ function linesByProduct(quote: Quote | undefined): Map<number, QuotedLine> {
 /**
  * The cart, priced live by the server (D-44): each line shows its vendor, unit price, discounts and total
  * from the latest quote, and a 422 appears next to the line it names (D-47).
+ *
+ * While an order is being placed the cart can't change: a change would clear the key the request was sent
+ * with, and an order that may have been placed would lose its safe retry (D-47).
  */
 export function CartPanel({ products }: { products: Product[] | undefined }) {
   const { cart, dispatch } = useCart()
   const customer = useChosenCustomer()
   const customers = useCustomers()
+  const submit = usePlaceOrder()
   const quote = useQuote(quoteInput(cart, customer), QUOTE_DELAY_MS)
   const quoted = linesByProduct(quote.data)
   const isUpdating = quote.isLoading && quote.data !== undefined
+  // The cart still holds the key of an attempt that was sent but never confirmed: it failed without a
+  // 422, or the page was reloaded while it ran (D-45). A success clears the key, and so does any change.
+  const hasUnconfirmedOrder =
+    cart.checkout_key !== null && !submit.isPending && submit.error?.status !== 422
 
   return (
     <section className="cart-panel" aria-labelledby="cart-heading">
@@ -50,6 +59,20 @@ export function CartPanel({ products }: { products: Product[] | undefined }) {
         <EmptyState>Your cart is empty. Add a product to start an order.</EmptyState>
       ) : (
         <>
+          {submit.isPending && (
+            <p role="status" className="updating">
+              Placing your order… The cart can't be changed until it's done.
+            </p>
+          )}
+          {hasUnconfirmedOrder && (
+            <div role="alert" className="error-message">
+              <p className="error-title">{UNCONFIRMED_ORDER_TITLE}</p>
+              {submit.error !== undefined && <p>{submit.error.message}</p>}
+              <p>
+                <Link to="/review">Review and retry</Link>. Changing the cart starts a new order.
+              </p>
+            </div>
+          )}
           <ul className={isUpdating ? 'cart-lines is-updating' : 'cart-lines'}>
             {cart.items.map((line, index) => {
               const product = products?.find((candidate) => candidate.id === line.product_id)
@@ -67,6 +90,7 @@ export function CartPanel({ products }: { products: Product[] | undefined }) {
                       type="button"
                       className="link-button"
                       aria-label={`Remove ${name} from cart`}
+                      disabled={submit.isPending}
                       onClick={() => dispatch({ type: 'remove', productId: line.product_id })}
                     >
                       Remove
@@ -92,6 +116,7 @@ export function CartPanel({ products }: { products: Product[] | undefined }) {
                   <QuantityControl
                     productName={name}
                     quantity={line.quantity}
+                    disabled={submit.isPending}
                     onChange={(quantity) =>
                       dispatch({ type: 'setQuantity', productId: line.product_id, quantity })
                     }

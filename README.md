@@ -158,7 +158,7 @@ The frontend decisions are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
 - D-44: the live quote in the cart, and what "applicable discounts" means
 - D-45: the saved cart
 - D-46: the customer picker
-- D-47: where errors appear
+- D-47: where errors appear, and why the customer and the cart are locked while an order is placed
 - D-48: smaller conventions: refreshing the order status, times, the catalogue currency, focus,
   discounts shown by the server's label (so a new rule needs no frontend change), and no runtime
   response validation

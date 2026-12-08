@@ -5,6 +5,8 @@ interface QuantityControlProps {
   productName: string
   quantity: number
   onChange: (quantity: number) => void
+  /** True while an order is being placed: the cart can't change under it (D-47). */
+  disabled?: boolean
 }
 
 /**
@@ -12,7 +14,12 @@ interface QuantityControlProps {
  * removing a line is its own button, never quantity 0 (60-react.md). While a typed value is invalid it is
  * left in the field with a hint, and leaving the field puts the last valid quantity back.
  */
-export function QuantityControl({ productName, quantity, onChange }: QuantityControlProps) {
+export function QuantityControl({
+  productName,
+  quantity,
+  onChange,
+  disabled = false,
+}: QuantityControlProps) {
   const [draft, setDraft] = useState<string | null>(null)
   const hintId = useId()
   const draftIsInvalid = draft !== null && !isValidQuantity(Number(draft))
@@ -22,7 +29,7 @@ export function QuantityControl({ productName, quantity, onChange }: QuantityCon
       <button
         type="button"
         aria-label={`Decrease quantity of ${productName}`}
-        disabled={quantity <= MIN_QUANTITY}
+        disabled={disabled || quantity <= MIN_QUANTITY}
         onClick={() => onChange(quantity - 1)}
       >
         −
@@ -33,6 +40,7 @@ export function QuantityControl({ productName, quantity, onChange }: QuantityCon
         min={MIN_QUANTITY}
         max={MAX_QUANTITY}
         step={1}
+        disabled={disabled}
         aria-label={`Quantity of ${productName}`}
         aria-invalid={draftIsInvalid}
         aria-describedby={draftIsInvalid ? hintId : undefined}
@@ -47,7 +55,7 @@ export function QuantityControl({ productName, quantity, onChange }: QuantityCon
       <button
         type="button"
         aria-label={`Increase quantity of ${productName}`}
-        disabled={quantity >= MAX_QUANTITY}
+        disabled={disabled || quantity >= MAX_QUANTITY}
         onClick={() => onChange(quantity + 1)}
       >
         +

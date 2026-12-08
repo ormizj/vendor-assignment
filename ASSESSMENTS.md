@@ -320,7 +320,10 @@ registration. The folder follows the test's needs; see `50-testing.md`.
   - errors, and a retry with the same key
   - a failure's message dropped once the customer changes, and not brought back by choosing the first
     customer again (D-47)
-  - the customer picker locked while the order is pending
+  - the customer picker and the cart locked while the order is pending
+  - an attempt it couldn't confirm shown in the cart, after leaving mid-request or after a reload, with
+    the way back to its retry, until the cart changes, and no such notice after a 422 or for a key that
+    couldn't be made
   - a key that can't be made, reported like any other failure
   - a success screen showing the sub-orders
 - the order page
@@ -1719,6 +1722,7 @@ browser's own storage.
 - A reload no longer throws the cart away.
 - Saving the request body itself means there is nothing to translate when it is sent.
 - Saving `checkout_key` with it means a reload in the middle of a checkout can't place a second order.
+  Until the cart changes, it shows that attempt as unconfirmed, with the way back to its retry (D-47).
 
 **Trade-offs:**
 - **No sync between open tabs.** Each tab saves its own copy, and the last change wins on the next load.
@@ -1830,15 +1834,38 @@ and the message goes with it.
 - **Why the key and not the cart's contents:** choosing Noah and then Dana again rebuilds the same cart,
   but with a new key. A retry would then be a new order, so the old message must not come back.
 
-**The customer picker is locked while an order is being placed.** The submit's state lives in
-`PlaceOrderProvider`, above the routes, so the header can see it.
-- **Why:** a new customer chosen mid-request would clear the key the request was sent with. If that
-  request then failed, its message would be dropped (above), although the first order may have committed,
-  and the customer would never learn of it. Locking the picker for the few hundred milliseconds of a submit
-  closes that gap. It is the same reason the review hides "Back to the cart" while pending.
-- **Leaving mid-request** (the header's shop link, or Back) is still possible and safe. The key is saved
-  with the cart (D-45). Because the state is above the routes, returning to the review shows "Placing
-  order…" or the failure.
+**The customer picker and the cart are locked while an order is being placed.** The submit's state lives
+in `PlaceOrderProvider`, above the routes, so the header and the shop can see it. While it is pending, the
+picker, the product list's Add buttons and the cart's quantity and Remove controls are disabled, and the
+cart says "Placing your order… The cart can't be changed until it's done."
+- **Why:** a new customer, or any change to the lines, would clear the key the request was sent with. If
+  that request then failed, its message would be dropped (above), although the first order may have
+  committed, and the customer would never learn of it. It is the same reason the review hides "Back to the
+  cart" while pending.
+- **Worked example:** Dana places the reference cart and the request hangs. She clicks the header's shop
+  link and raises the USB-C cable from 12 to 13. Unlocked, that edit cleared the key. The request then
+  failed with "Could not reach the server." after order 4 had committed, the message was dropped, and her
+  next Place order went out under a new key and placed order 5 as well. Locked, the + button stays disabled
+  until the request settles.
+- **Changed:** the first version locked only the picker. The frontend audit found that the shop's cart
+  controls, which the header link reaches mid-request, did the same harm.
+- **Leaving mid-request** (the header's shop link, or Back) is still possible and safe. The cart can't
+  change until the request settles, and the key is saved with the cart (D-45). Because the state is above
+  the routes, the review shows "Placing order…" or the failure, and the cart shows the failure too (below).
+
+**The cart shows an order it couldn't confirm.** When the cart holds a key, no attempt is running, and the
+last attempt wasn't refused with a 422, the cart says "We couldn't confirm your order. Retrying is safe: it
+won't be placed twice.", with the failure's message, a "Review and retry" link, and "Changing the cart
+starts a new order."
+- **Why:** the review isn't the only place an unconfirmed attempt can be found. Its failure can arrive while
+  the customer is on the shop, and a page reloaded mid-submit keeps the key (D-45) but not the outcome. A
+  key at rest, without a 422, means an attempt was sent and never confirmed: a success clears it, and so
+  does any change.
+  The cart is where a change would start a new order, so the customer is told there, before making one.
+- A key that couldn't be made sent nothing, so the cart shows no notice for it.
+- **Trade-off:** after a 422 on Place order and a reload, the notice appears although the order was
+  refused, because the refusal isn't saved. Its retry then shows the 422 again. A 422 there needs the cart
+  to become invalid between its quote and its order, which nothing in this demo's API does (D-17).
 
 **A key that can't be made is reported like any other failure,** instead of leaving a button that does
 nothing. `crypto.randomUUID()` exists only in a secure context: HTTPS, or `localhost`, where the dev server
@@ -1853,10 +1880,12 @@ listens.
 
 **Trade-offs:**
 - **The customer can still leave mid-request,** through the header's shop link or the browser's Back
-  button. That is safe for the cart: `checkout_key` is saved before the request (D-45), so submitting the
-  same cart later replays the order instead of placing a second one.
-- **The customer can't be changed during a submit** (above). That is a short wait on a request of a few
-  hundred milliseconds.
+  button. That is safe for the cart: it can't change until the request settles, and `checkout_key` is saved
+  before the request (D-45), so submitting the same cart later replays the order instead of placing a
+  second one.
+- **Neither the customer nor the cart can be changed during a submit** (above). That is a short wait on a
+  request that normally takes a few hundred milliseconds. A request that hangs keeps them locked until the
+  browser gives up or the page is reloaded; after a reload, the cart shows the attempt as unconfirmed.
 - Laravel's default wording for a line's field reads "The items.1.quantity field …" for the
 rare errors the inputs can't prevent. The quantity limits are written twice: in the FormRequest and in the
 cart (`MIN_QUANTITY`, `MAX_QUANTITY`, `MAX_LINES`).

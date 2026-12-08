@@ -18,11 +18,18 @@ interface Failure {
   error: ApiError
 }
 
+/**
+ * What the customer is told about an attempt that may have placed the order: it failed without a 422, or
+ * the page was reloaded while it ran. The review and the cart both say it (D-47).
+ */
+export const UNCONFIRMED_ORDER_TITLE =
+  "We couldn't confirm your order. Retrying is safe: it won't be placed twice."
+
 export const PlaceOrderContext = createContext<PlaceOrderState | null>(null)
 
 /**
- * The order being placed, shared by the review page (its button and messages) and the header (whose
- * customer picker is locked while an order is pending, D-47).
+ * The order being placed, shared by the review page (its button and messages), the header's customer
+ * picker and the shop's cart, which are locked while an order is pending (D-47).
  */
 export function usePlaceOrder(): PlaceOrderState {
   const value = useContext(PlaceOrderContext)

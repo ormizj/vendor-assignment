@@ -31,10 +31,12 @@ beforeEach(() => {
 /** A promise the test settles by hand, to look at the page while the request is still in flight. */
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((settle) => {
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((settle, fail) => {
     resolve = settle
+    reject = fail
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 function storeReferenceCart() {
@@ -373,5 +375,100 @@ describe('placing the order', () => {
     expect(screen.queryByRole('link', { name: 'Back to the cart' })).not.toBeInTheDocument()
     await act(async () => pending.resolve(referenceOrder))
     expect(await screen.findByRole('heading', { level: 1, name: 'Order #4' })).toBeInTheDocument()
+  })
+
+  it("locks the cart while the order is being placed, so an edit can't drop its outcome", async () => {
+    vi.spyOn(api, 'getProducts').mockResolvedValue(products)
+    const pending = deferred<Order>()
+    vi.spyOn(api, 'placeOrder').mockReturnValue(pending.promise)
+    storeReferenceCart()
+    const { user, button } = await openReview()
+
+    await user.click(button)
+    // The header still leads to the shop while the request runs (D-47).
+    await user.click(screen.getByRole('link', { name: 'Multi-vendor shop' }))
+
+    // An edit would clear the key the request was sent with, and a failure would lose its safe retry.
+    expect(await screen.findByRole('button', { name: 'Add Headphones to cart' })).toBeDisabled()
+    expect(screen.getByText(/Placing your order…/)).toHaveAttribute('role', 'status')
+    // Still pending, so nothing is unconfirmed yet.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('spinbutton', { name: 'Quantity of USB-C cable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Decrease quantity of USB-C cable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Increase quantity of USB-C cable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Remove USB-C cable from cart' })).toBeDisabled()
+
+    await act(async () => pending.resolve(referenceOrder))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Order #4' })).toBeInTheDocument()
+    expect(storedCart()).toMatchObject({ items: [], checkout_key: null })
+  })
+
+  it("shows an attempt it couldn't confirm in the cart, with the way back to its safe retry", async () => {
+    vi.spyOn(api, 'getProducts').mockResolvedValue(products)
+    const pending = deferred<Order>()
+    const placeOrder = vi
+      .spyOn(api, 'placeOrder')
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(referenceOrder)
+    storeReferenceCart()
+    const { user, button } = await openReview()
+    await user.click(button)
+    await user.click(screen.getByRole('link', { name: 'Multi-vendor shop' }))
+    await screen.findByRole('heading', { level: 1, name: 'Shop' })
+
+    // The failure arrives while the customer is on the shop, not on the review that sent it.
+    await act(async () => pending.reject(new ApiError(0, NETWORK_ERROR_MESSAGE)))
+
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent(
+      "We couldn't confirm your order. Retrying is safe: it won't be placed twice.",
+    )
+    expect(notice).toHaveTextContent(NETWORK_ERROR_MESSAGE)
+    expect(notice).toHaveTextContent('Changing the cart starts a new order.')
+    expect(
+      await screen.findByRole('button', { name: 'Remove USB-C cable from cart' }),
+    ).toBeEnabled()
+
+    await user.click(within(notice).getByRole('link', { name: 'Review and retry' }))
+    await user.click(await screen.findByRole('button', { name: 'Retry placing the order' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Order #4' })).toBeInTheDocument()
+    const [first, retry] = placeOrder.mock.calls
+    expect(first).toEqual([referenceCart, expect.stringMatching(UUID_V4)])
+    expect(retry).toEqual(first)
+  })
+
+  it.each([
+    [
+      'the cart was refused',
+      () =>
+        vi.spyOn(api, 'placeOrder').mockRejectedValue(
+          new ApiError(422, 'The product has no available offer.', {
+            'items.1.product_id': ['The product has no available offer.'],
+          }),
+        ),
+      "Your order wasn't placed.",
+    ],
+    [
+      'no key could be made, so nothing was sent',
+      () =>
+        vi.spyOn(crypto, 'randomUUID').mockImplementationOnce(() => {
+          throw new TypeError('crypto.randomUUID is not a function')
+        }),
+      'Something went wrong. Please try again.',
+    ],
+  ])('shows no unconfirmed order in the cart when %s', async (_, arrange, message) => {
+    vi.spyOn(api, 'getProducts').mockResolvedValue(products)
+    arrange()
+    storeReferenceCart()
+    const { user, button } = await openReview()
+    await user.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+
+    await user.click(screen.getByRole('link', { name: 'Back to the cart' }))
+
+    // Neither attempt can have placed an order, so the cart has nothing to warn about (D-47).
+    await screen.findByRole('button', { name: 'Remove USB-C cable from cart' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })
