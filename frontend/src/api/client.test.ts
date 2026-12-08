@@ -108,6 +108,44 @@ describe('api client', () => {
     expect(error.message).toBe('The server had a problem. Please try again.')
   })
 
+  it('gives up on an order after 30 seconds, as a failure that is safe to retry', async () => {
+    // A controller stands in for the 30-second timer, so the test doesn't wait for it.
+    const timer = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timer.signal)
+    // Like a browser's fetch, the mock rejects with the signal's reason when the signal aborts.
+    const fetchMock = vi.fn<typeof fetch>(
+      (_, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const placing = caught(api.placeOrder(referenceCart, 'key-123'))
+    timer.abort(new DOMException('The operation timed out.', 'TimeoutError'))
+    const error = await placing
+
+    expect(timeout).toHaveBeenCalledWith(30_000)
+    expect(fetchMock.mock.calls[0]![1]?.signal).toBe(timer.signal)
+    // Status 0, like a lost connection: the review offers the retry with the same key (D-47).
+    expect(error.status).toBe(0)
+    expect(error.message).toBe("The server didn't answer within 30 seconds.")
+  })
+
+  it('reports an order whose response stops arriving after 30 seconds the same way', async () => {
+    // The limit also covers reading the body: the headers arrived, the rest didn't.
+    const response = jsonResponse(201, { data: referenceQuote })
+    vi.spyOn(response, 'text').mockRejectedValue(
+      new DOMException('The operation timed out.', 'TimeoutError'),
+    )
+    mockFetch(response)
+
+    const error = await caught(api.placeOrder(referenceCart, 'key-123'))
+
+    expect(error.status).toBe(0)
+    expect(error.message).toBe("The server didn't answer within 30 seconds.")
+  })
+
   it('rethrows an abort untouched, so callers can ignore it', async () => {
     mockFetch(new DOMException('The operation was aborted.', 'AbortError'))
 

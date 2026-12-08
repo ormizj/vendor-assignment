@@ -300,7 +300,8 @@ registration. The folder follows the test's needs; see `50-testing.md`.
 
 **Frontend, as built** (Vitest, React Testing Library and jsdom, D-42): the tests mock the API at the
 `api/client.ts` boundary and use fixtures captured from the seeded API. They cover:
-- the client: error mapping, the `Idempotency-Key` header, and unwrapping `data`
+- the client: error mapping, the `Idempotency-Key` header, unwrapping `data`, and the 30-second limit on
+  placing an order (D-49)
 - `formatMoney`
 - `useRequest`: stale responses and the debounce
 - the cart reducer and its saved copy, including each check on a stored cart (D-45)
@@ -1785,7 +1786,7 @@ be ordered yet." Where each message appears depends on its field:
 | a body that isn't JSON (a proxy's HTML page) | from the status: "The server had a problem. Please try again." for 5xx, "Not found." for 404, "The request failed (HTTP n)." otherwise | the same, with Retry |
 | a 2xx without `data` | "The server sent an unexpected response." | the same, with Retry |
 | any 422 on Place order | the cart became invalid since its quote, or `idempotency_key` | above the button, as "Your order wasn't placed.", with no retry button: the cart has to change first (pressing Place order again sends the same refused cart and gets the same 422). An `items.N.*` message also appears under that product, in its vendor group |
-| status 0 or 5xx on Place order | a timeout | "We couldn't confirm your order. Retrying is safe: it won't be placed twice.", with a retry that sends the same Idempotency-Key (D-38) |
+| status 0 or 5xx on Place order | a network failure, or no answer within 30 seconds (D-49) | "We couldn't confirm your order. Retrying is safe: it won't be placed twice.", with a retry that sends the same Idempotency-Key (D-38) |
 | 404 on an order | `{"message": "Order not found."}` (D-27) | on the order page, with no retry |
 | an order URL that isn't 1–18 digits | `/orders/abc` | "Order not found.", without calling the API, whose route would answer with Laravel's route-not-found text |
 
@@ -1884,8 +1885,8 @@ listens.
   before the request (D-45), so submitting the same cart later replays the order instead of placing a
   second one.
 - **Neither the customer nor the cart can be changed during a submit** (above). That is a short wait on a
-  request that normally takes a few hundred milliseconds. A request that hangs keeps them locked until the
-  browser gives up or the page is reloaded; after a reload, the cart shows the attempt as unconfirmed.
+  request that normally takes a few hundred milliseconds, and never more than 30 seconds: a request that
+  hangs gives up then and offers the safe retry (D-49).
 - Laravel's default wording for a line's field reads "The items.1.quantity field …" for the
 rare errors the inputs can't prevent. The quantity limits are written twice: in the FormRequest and in the
 cart (`MIN_QUANTITY`, `MAX_QUANTITY`, `MAX_LINES`).
@@ -1960,3 +1961,58 @@ then trusts `api/types.ts`.
   response, kept in step with `types.ts` by hand.
 - **Trade-off:** a server that broke the contract would fail inside a component, not at the client
   boundary.
+
+## D-49: Placing an order gives up after 30 seconds
+**Decision:**
+- `api.placeOrder` sends its request with `AbortSignal.timeout(30000)` (`ORDER_TIMEOUT_MS` in
+  `api/client.ts`).
+- When the time runs out, the client throws an `ApiError` with status 0 and "The server didn't answer
+  within 30 seconds.", the same status as a lost connection. The review then shows "We couldn't confirm your
+  order. Retrying is safe: it won't be placed twice." with a retry that sends the same Idempotency-Key
+  (D-38, D-47), and the picker and the cart unlock.
+- No other request has a limit.
+
+**Context:** `fetch` has no timeout of its own. An order request the server never answered left "Placing
+order…", the disabled button, and the locked picker and cart (D-47) on screen until the browser gave up,
+and a reload was the only way out. D-47's table already called this case "a timeout", although the SPA set
+none. The frontend audit found the gap, and the user chose to add a limit rather than only record it.
+
+**Worked example** (Dana places the reference cart; the API commits order 4, but its response is held up):
+| | No limit (before) | 30 seconds (chosen) |
+|---|---|---|
+| At 30 seconds | still "Placing order…", with the picker and the cart locked | "We couldn't confirm your order. …" with Retry; the picker and the cart unlock |
+| Her way out | wait for the browser to give up, or reload and press Place order again | press Retry |
+| What the API does | replays order 4 (D-38) | replays order 4, with `Idempotent-Replayed: true` |
+| The server is still working at 30 seconds | the request just keeps waiting | the retry's insert waits on the unique key until the first order commits, then replays it (D-38) |
+
+**Real-world precedent:**
+- Stripe's official libraries give up on a request after 80 seconds by default, and can retry it with the
+  same idempotency key (`maxNetworkRetries`).
+- Gateways in front of an API end slow requests at about the same point: Heroku's router after 30 seconds,
+  and AWS API Gateway after 29 seconds by default.
+- `fetch` and axios have no default timeout, so an app that wants one sets it itself.
+
+**Options considered:**
+| Option | Verdict |
+|---|---|
+| **30 seconds, on placing an order only (chosen)** | Far longer than a working order takes, and about where a gateway in front of the API would cut the request anyway |
+| No limit (the browser's own) | A hung order locks the review, the picker and the cart, with a reload as the only way forward |
+| A limit on every request | Reads lock nothing: `useRequest` aborts them when the screen moves on, and a slow quote leaves the last figures marked "Updating prices…" (D-44) |
+| A short limit, such as 5 seconds | A slow but working order would show a failure, and its retry would then wait on the first |
+| An automatic retry after the limit | A retry policy (how many, how far apart) for one click the customer can already make; D-42 turned down a library's retries for the same reason |
+
+**Why:**
+- The customer always reaches a decision: within 30 seconds the review offers the safe retry, and the cart
+  can be changed again.
+- The retry can't place a second order, even if the first request is still running on the server, because
+  the key is unique on the order (D-38).
+
+**Trade-offs:**
+- An order slower than 30 seconds shows a failure first, although it may still commit. Its retry replays
+  it, so the customer sees one order, never two.
+- When the browser stops waiting, PHP may still finish the request. That is the case the Idempotency-Key
+  covers.
+- The limit is a constant, `ORDER_TIMEOUT_MS`, not a setting.
+- `AbortSignal.timeout` needs Chrome 103, Firefox 100 or Safari 16 or later, which Vite 8's default
+  browser targets already exceed. An older browser would throw inside the submit's `try` and show the
+  generic failure.

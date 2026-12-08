@@ -8,6 +8,14 @@ import type { CartInput, Customer, Order, Product, Quote, ValidationErrors } fro
 export const NETWORK_ERROR_MESSAGE =
   'Could not reach the server. Check your connection and try again.'
 
+/**
+ * How long placing an order may take before the SPA stops waiting and offers the retry, which is safe
+ * because it sends the same Idempotency-Key (ASSESSMENTS.md D-49). No other request has a limit.
+ */
+export const ORDER_TIMEOUT_MS = 30_000
+
+export const ORDER_TIMEOUT_MESSAGE = `The server didn't answer within ${ORDER_TIMEOUT_MS / 1000} seconds.`
+
 /** A failed call. `status` is the HTTP status, or 0 when no response arrived. */
 export class ApiError extends Error {
   readonly status: number
@@ -31,9 +39,21 @@ export function asApiError(error: unknown): ApiError {
 /** An aborted fetch rejects with a DOMException named AbortError. The name is checked, not the class,
  * because a test environment can have more than one DOMException. */
 export function isAbortError(error: unknown): boolean {
-  return (
-    typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
-  )
+  return hasErrorName(error, 'AbortError')
+}
+
+function hasErrorName(error: unknown, name: string): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === name
+}
+
+/**
+ * A fetch, or the read of its body, that failed without a response. AbortSignal.timeout ends a request
+ * with a TimeoutError, not an AbortError, so a timed-out order is reported like a lost connection (D-49).
+ */
+function connectionError(error: unknown): ApiError {
+  return hasErrorName(error, 'TimeoutError')
+    ? new ApiError(0, ORDER_TIMEOUT_MESSAGE)
+    : new ApiError(0, NETWORK_ERROR_MESSAGE)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -90,7 +110,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     })
   } catch (error) {
     if (isAbortError(error)) throw error
-    throw new ApiError(0, NETWORK_ERROR_MESSAGE)
+    throw connectionError(error)
   }
 
   const json = await readJson(response)
@@ -113,7 +133,7 @@ async function readJson(response: Response): Promise<unknown> {
     text = await response.text()
   } catch (error) {
     if (isAbortError(error)) throw error
-    throw new ApiError(0, NETWORK_ERROR_MESSAGE)
+    throw connectionError(error)
   }
 
   if (text === '') return null
@@ -141,13 +161,15 @@ export const api = {
 
   /**
    * Places the order. Send the same key with every attempt for one cart, so a retry after a timeout
-   * returns the order the first attempt placed instead of placing a second one (D-38).
+   * returns the order the first attempt placed instead of placing a second one (D-38). The request gives
+   * up after ORDER_TIMEOUT_MS, because it locks the review and the cart while it runs (D-47, D-49).
    */
   placeOrder(input: CartInput, idempotencyKey: string): Promise<Order> {
     return request('/orders', {
       method: 'POST',
       body: input,
       headers: { 'Idempotency-Key': idempotencyKey },
+      signal: AbortSignal.timeout(ORDER_TIMEOUT_MS),
     })
   },
 

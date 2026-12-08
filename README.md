@@ -139,8 +139,9 @@ The total is $287.85: Vendor A $116.85 and Vendor B $171.00, with "Electronics â
 âˆ’5%". Choose Noah New instead and the loyalty line disappears, leaving $303.00.
 
 Every price, discount and total on screen comes from the API; the frontend only formats them. The cart is
-saved in the browser's `localStorage`, so a reload keeps it. A retried **Place order** sends the same
-`Idempotency-Key`, so it can't place the order twice.
+saved in the browser's `localStorage`, so a reload keeps it. Placing an order gives up after 30 seconds
+without an answer, and a retried **Place order** sends the same `Idempotency-Key`, so it can't place the
+order twice.
 
 ```
 frontend/src/
@@ -162,6 +163,7 @@ The frontend decisions are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
 - D-48: smaller conventions: refreshing the order status, times, the catalogue currency, focus,
   discounts shown by the server's label (so a new rule needs no frontend change), and no runtime
   response validation
+- D-49: placing an order gives up after 30 seconds, with the same safe retry
 
 ### Tests and quality checks
 ```sh

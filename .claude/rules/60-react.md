@@ -46,7 +46,8 @@ src/
   retrying after a timeout or a network error can't place a second order (D-38). Any change to the cart or
   the customer clears the key, and so does a successful order. A failed submit's message is shown only
   while the cart still holds the key it was sent with (D-47). A cart that holds the key of an attempt that
-  was never confirmed says so, with a link to the review (D-47).
+  was never confirmed says so, with a link to the review (D-47). Placing an order gives up after 30
+  seconds and is reported like a lost connection, with the same safe retry (D-49).
 - **The review step** shows each line's selected vendor, unit price, applied discounts (with labels), line
   total, vendor grouping and grand total, all taken from the quote response.
 - **After submitting,** show the created order: its id, totals, and each vendor sub-order with its items
