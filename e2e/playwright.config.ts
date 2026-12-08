@@ -5,6 +5,7 @@ import {
   BACKEND_DIR,
   BACKEND_ENV,
   FRONTEND_DIR,
+  RULES_CONFIG_CACHE,
   SPA_PORT,
   SPA_URL,
 } from './support/env'
@@ -39,9 +40,10 @@ export default defineConfig({
     {
       // A fresh, seeded database on every run, then the API. --no-reload matters: without it, `serve`
       // drops DB_DATABASE from its child process, and the server would use the developer's database.
-      command: `php artisan migrate:fresh --seed --force && php artisan serve --no-reload --host=127.0.0.1 --port=${API_PORT}`,
+      // A config cache left by an interrupted run is removed first, so every run starts on config/*.php.
+      command: `rm -f '${RULES_CONFIG_CACHE}' && php artisan migrate:fresh --seed --force && php artisan serve --no-reload --host=127.0.0.1 --port=${API_PORT}`,
       cwd: BACKEND_DIR,
-      env: BACKEND_ENV,
+      env: { ...BACKEND_ENV, APP_CONFIG_CACHE: RULES_CONFIG_CACHE },
       url: `${API_URL}/up`,
       reuseExistingServer: false,
       timeout: 120_000,

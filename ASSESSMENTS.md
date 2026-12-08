@@ -2138,6 +2138,12 @@ Dusk does the same for a PHP app. Running the tests against a dedicated database
   commits, then replaces the answer. That is how the retry is proved to replay the same order.
 - **Changes no endpoint makes,** such as a price change, a rename, or a product losing its last offer, go
   through `php artisan tinker` and Eloquent, so `VendorOfferObserver` still restarts an offer's clock (D-35).
+- **A rule added through config (backend requirement 7):** the suite's API is started with
+  `APP_CONFIG_CACHE` pointing at a file in the system temp folder that doesn't exist, so it reads
+  `config/*.php` as usual. One test writes that file: the real config cached by `config:cache`, plus
+  `Tests\Fixtures\FakeOrderRule` in `discounts.rules`. That is the one line a developer would add. The
+  rule then appears in the quote, on the screen and in the placed order. Deleting the file removes it again.
+  Neither `config/discounts.php` nor `bootstrap/cache/` is touched.
 
 **Two details matter:**
 - `php artisan serve` runs with `--no-reload`. Without it, `serve` drops `DB_DATABASE` from the PHP server

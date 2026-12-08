@@ -1,4 +1,4 @@
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -12,6 +12,13 @@ export const BACKEND_DIR = join(ROOT, 'backend')
 export const FRONTEND_DIR = join(ROOT, 'frontend')
 export const LOG_FILE = join(BACKEND_DIR, 'storage', 'logs', 'laravel.log')
 export const E2E_DATABASE = join(BACKEND_DIR, 'database', 'e2e.sqlite')
+
+/**
+ * Where the suite's API looks for a cached config (APP_CONFIG_CACHE). It doesn't exist, so the API reads
+ * config/*.php as usual, until a test writes one there to register an extra discount rule (D-05, D-51).
+ * Only the suite's own server is given this path.
+ */
+export const RULES_CONFIG_CACHE = join(tmpdir(), 'vendor-assignment-e2e-config.php')
 
 export const API_PORT = 8100
 export const SPA_PORT = 5180

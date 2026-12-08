@@ -3,9 +3,14 @@ import { BACKEND_DIR, BACKEND_ENV } from './env'
 
 /** Runs an artisan command against the end-to-end database and returns its output. */
 export function artisan(...args: string[]): string {
+  return artisanWith({}, ...args)
+}
+
+/** The same, with extra environment variables for this one command. */
+export function artisanWith(env: Record<string, string>, ...args: string[]): string {
   return execFileSync('php', ['artisan', ...args], {
     cwd: BACKEND_DIR,
-    env: { ...process.env, ...BACKEND_ENV },
+    env: { ...process.env, ...BACKEND_ENV, ...env },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
