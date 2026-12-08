@@ -153,6 +153,8 @@ frontend/src/
 
 The frontend decisions are in [`ASSESSMENTS.md`](ASSESSMENTS.md):
 - D-09: prices come from a quote endpoint, never from the frontend
+- D-32: the catalogue shows each product's winning offer, the price an order is charged
+- D-33: the quote and the order share one shape, so the review and the order screen share components
 - D-41: the cart lives in the browser and is sent whole with each request
 - D-42: the stack and tooling
 - D-43: one URL per screen

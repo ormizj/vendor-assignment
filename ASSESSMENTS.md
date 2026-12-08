@@ -1786,7 +1786,7 @@ be ordered yet." Where each message appears depends on its field:
 | a body that isn't JSON (a proxy's HTML page) | from the status: "The server had a problem. Please try again." for 5xx, "Not found." for 404, "The request failed (HTTP n)." otherwise | the same, with Retry |
 | a 2xx without `data` | "The server sent an unexpected response." | the same, with Retry |
 | any 422 on Place order | the cart became invalid since its quote, or `idempotency_key` | above the button, as "Your order wasn't placed.", with no retry button: the cart has to change first (pressing Place order again sends the same refused cart and gets the same 422). An `items.N.*` message also appears under that product, in its vendor group |
-| status 0 or 5xx on Place order | a network failure, or no answer within 30 seconds (D-49) | "We couldn't confirm your order. Retrying is safe: it won't be placed twice.", with a retry that sends the same Idempotency-Key (D-38) |
+| any status other than 422 on Place order | a network failure, a 5xx, or no answer within 30 seconds (D-49) | "We couldn't confirm your order. Retrying is safe: it won't be placed twice.", with a retry that sends the same Idempotency-Key (D-38) |
 | 404 on an order | `{"message": "Order not found."}` (D-27) | on the order page, with no retry |
 | an order URL that isn't 1–18 digits | `/orders/abc` | "Order not found.", without calling the API, whose route would answer with Laravel's route-not-found text |
 
@@ -1821,9 +1821,11 @@ limit) on that line. Browsers do the same for `<input min max>`: a value out of 
 **Why:** A message next to its line says which product to change. Keeping the API's words means a new
 validation rule needs no frontend change.
 
-**While an order is being placed,** the review page hides its "Back to the cart" link, so the obvious
-way out doesn't hide the outcome of an order that may already be placed. The submit is a `<form>`
-with a submit button, the semantic HTML `60-react.md` asks for.
+**While an order is being placed,** the review page shows "Back to the cart" as plain text instead of a
+link, so the obvious way out doesn't lead away from the page where the outcome first appears. Leaving
+through the header or the browser's Back button is still possible and safe, because the cart is locked
+and shows an unconfirmed attempt too (below). The submit is a `<form>` with a submit button, the semantic
+HTML `60-react.md` asks for.
 
 **A failed submit's message belongs to the cart it was sent for.** It is shown only while the cart still
 holds the key it was sent with (`checkout_key`, D-38). Changing the lines or the customer clears the key,

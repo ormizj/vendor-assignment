@@ -95,10 +95,8 @@ export function ReviewPage() {
             {submit.isPending ? 'Placing order…' : 'Place order'}
           </button>
           {submit.isPending ? (
-            // Leaving mid-request would hide the outcome of an order that may already be placed.
-            <span className="muted" aria-disabled="true">
-              Back to the cart
-            </span>
+            // Plain text while pending, so the obvious way out doesn't lead away from the outcome (D-47).
+            <span className="muted">Back to the cart</span>
           ) : (
             <Link to="/">Back to the cart</Link>
           )}
