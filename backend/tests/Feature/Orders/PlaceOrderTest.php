@@ -14,85 +14,11 @@ use App\Models\Product;
 use App\Models\SubOrder;
 use App\Models\Vendor;
 use App\Models\VendorOffer;
-use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Queue;
 
 use function Pest\Laravel\getJson;
 use function Pest\Laravel\postJson;
-
-/** Vendors with fixed ids 1 (A), 2 (B) and 3 (C), so the last-resort tie-break by lowest vendor id is explicit. */
-function placeVendors(): void
-{
-    foreach ([1 => 'Vendor A', 2 => 'Vendor B', 3 => 'Vendor C'] as $id => $name) {
-        Vendor::factory()->create(['id' => $id, 'name' => $name]);
-    }
-}
-
-/**
- * @param  array<int, int>  $prices  vendor id => price in cents, inserted in this order
- * @param  array<int, CarbonInterface>  $changedAt  vendor id => when that vendor set its price (default: the factory's fixed time)
- */
-function placeProduct(string $name, Category $category, array $prices, array $changedAt = []): Product
-{
-    $product = Product::factory()->for($category)->create(['name' => $name]);
-
-    foreach ($prices as $vendorId => $price) {
-        $attributes = ['vendor_id' => $vendorId, 'price' => $price];
-
-        if (isset($changedAt[$vendorId])) {
-            $attributes['price_changed_at'] = $changedAt[$vendorId];
-        }
-
-        VendorOffer::factory()->for($product)->create($attributes);
-    }
-
-    return $product;
-}
-
-/**
- * The reference cart from .claude/rules/30-discount-engine.md. The customer has `$priorOrders` orders
- * already; 3 makes them loyal.
- *
- * @return array{customer: Customer, usbC: Product, headphones: Product, notebook: Product}
- */
-function placeReferenceCatalogue(int $priorOrders = 3): array
-{
-    // Vendors first: the prior orders' factories create vendors of their own.
-    placeVendors();
-    $electronics = Category::factory()->create(['name' => 'Electronics', 'slug' => 'electronics']);
-    $stationery = Category::factory()->create(['name' => 'Stationery', 'slug' => 'stationery']);
-
-    $usbC = placeProduct('USB-C cable', $electronics, [1 => 1000, 2 => 1100, 3 => 1200]);
-    $headphones = placeProduct('Headphones', $electronics, [1 => 10500, 2 => 10000]);
-    $notebook = placeProduct('Notebook', $stationery, [3 => 500, 1 => 500]);
-
-    $customer = Customer::factory()->create(['name' => 'Dana Loyal']);
-
-    if ($priorOrders > 0) {
-        Order::factory()->count($priorOrders)->for($customer)->create();
-    }
-
-    return ['customer' => $customer, 'usbC' => $usbC, 'headphones' => $headphones, 'notebook' => $notebook];
-}
-
-/**
- * 12 × USB-C, 2 × Headphones, 3 × Notebook.
- *
- * @param  array{customer: Customer, usbC: Product, headphones: Product, notebook: Product}  $catalogue
- * @return array{customer_id: int, items: list<array{product_id: int, quantity: int}>}
- */
-function placeReferencePayload(array $catalogue): array
-{
-    return [
-        'customer_id' => $catalogue['customer']->id,
-        'items' => [
-            ['product_id' => $catalogue['usbC']->id, 'quantity' => 12],
-            ['product_id' => $catalogue['headphones']->id, 'quantity' => 2],
-            ['product_id' => $catalogue['notebook']->id, 'quantity' => 3],
-        ],
-    ];
-}
 
 /**
  * An item's stored discount rows (rule_key, label, scope, amount), in id order.
@@ -121,12 +47,12 @@ beforeEach(function () {
 
 describe('POST /api/orders', function () {
     it('creates one sub-order per vendor, each holding exactly its own items', function () {
-        placeVendors();
+        createVendors();
         $category = Category::factory()->create(['slug' => 'stationery']);
-        $cable = placeProduct('Cable', $category, [1 => 300, 2 => 400]);
-        $mouse = placeProduct('Mouse', $category, [1 => 900, 2 => 700]);
-        $stand = placeProduct('Stand', $category, [3 => 1500]);
-        $pen = placeProduct('Pen', $category, [1 => 100]);
+        $cable = productWithOffers([1 => 300, 2 => 400], category: $category, name: 'Cable');
+        $mouse = productWithOffers([1 => 900, 2 => 700], category: $category, name: 'Mouse');
+        $stand = productWithOffers([3 => 1500], category: $category, name: 'Stand');
+        $pen = productWithOffers([1 => 100], category: $category, name: 'Pen');
         $customer = Customer::factory()->create();
 
         $response = postJson('/api/orders', [
@@ -172,16 +98,16 @@ describe('POST /api/orders', function () {
     });
 
     it('stores the lowest offer on each item, a price tie going to the vendor that set the price first', function () {
-        placeVendors();
+        createVendors();
         $category = Category::factory()->create(['slug' => 'stationery']);
-        $cheapest = placeProduct('Stapler', $category, [1 => 1500, 2 => 1200, 3 => 1300]);
+        $cheapest = productWithOffers([1 => 1500, 2 => 1200, 3 => 1300], category: $category, name: 'Stapler');
         // Vendors 2 and 3 tie at 800. Vendor 3 set 800 two days ago and vendor 2 matched it yesterday, so vendor 3
         // keeps the tie: neither the lower id nor the earlier insertion (both vendor 2's) picks it, only the time.
-        $tied = placeProduct(
-            'Ruler',
-            $category,
+        $tied = productWithOffers(
             [1 => 900, 2 => 800, 3 => 800],
             [2 => now()->subDay(), 3 => now()->subDays(2)],
+            $category,
+            'Ruler',
         );
         $customer = Customer::factory()->create();
 
@@ -205,9 +131,9 @@ describe('POST /api/orders', function () {
     });
 
     it('stores each applied discount on its item', function () {
-        $catalogue = placeReferenceCatalogue();
+        $catalogue = referenceCatalogue();
 
-        $orderId = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated()->json('data.id');
+        $orderId = postJson('/api/orders', referencePayload($catalogue))->assertCreated()->json('data.id');
 
         $category = 'Electronics −10%';
         $loyalty = 'Loyal customer −5%';
@@ -226,9 +152,9 @@ describe('POST /api/orders', function () {
     });
 
     it('persists the reference cart totals exactly: order 28785, Vendor A 11685, Vendor B 17100', function () {
-        $catalogue = placeReferenceCatalogue();
+        $catalogue = referenceCatalogue();
 
-        $orderId = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated()->json('data.id');
+        $orderId = postJson('/api/orders', referencePayload($catalogue))->assertCreated()->json('data.id');
 
         $order = Order::with('subOrders.items')->findOrFail($orderId);
         $subOrders = $order->subOrders->sortBy('vendor_id')->values();
@@ -252,9 +178,9 @@ describe('POST /api/orders', function () {
     });
 
     it('returns the reference cart with 201 and the exact cents', function () {
-        $catalogue = placeReferenceCatalogue();
+        $catalogue = referenceCatalogue();
 
-        $response = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated();
+        $response = postJson('/api/orders', referencePayload($catalogue))->assertCreated();
 
         $order = Order::findOrFail($response->json('data.id'));
         $subOrderIds = SubOrder::query()->where('order_id', $order->id)->orderBy('vendor_id')->pluck('id')->all();
@@ -325,10 +251,10 @@ describe('POST /api/orders', function () {
     });
 
     it('queues one NotifyVendorJob per sub-order, never per item, each carrying its own sub-order', function () {
-        $catalogue = placeReferenceCatalogue();
+        $catalogue = referenceCatalogue();
 
         // 3 items from 2 vendors: exactly 2 jobs.
-        $orderId = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated()->json('data.id');
+        $orderId = postJson('/api/orders', referencePayload($catalogue))->assertCreated()->json('data.id');
 
         $subOrderIds = SubOrder::query()->where('order_id', $orderId)->orderBy('id')->pluck('id')->all();
 
@@ -349,7 +275,7 @@ describe('POST /api/orders', function () {
     });
 
     it('applies all three rule types in one order: quantity on one line, category on another, loyalty across both', function () {
-        $catalogue = placeReferenceCatalogue();
+        $catalogue = referenceCatalogue();
 
         // Notebook 10 × 500 = 5000 (Vendor A by the tie-break): quantity −250 → 4750; stationery has no category discount.
         // Headphones 1 × 10000 (Vendor B): category −1000 → 9000; one unit is below the quantity threshold.
@@ -399,7 +325,7 @@ describe('POST /api/orders', function () {
 
     it('applies the quantity discount from the 10th unit of a line, not the 9th', function (int $units, ?int $expectedDiscount) {
         // A new customer, so loyalty can't apply; stationery, so the category rule can't either.
-        $catalogue = placeReferenceCatalogue(priorOrders: 0);
+        $catalogue = referenceCatalogue(priorOrders: 0);
 
         $order = postJson('/api/orders', [
             'customer_id' => $catalogue['customer']->id,
@@ -424,11 +350,11 @@ describe('POST /api/orders', function () {
     it('splits an order discount with a leftover cent exactly across vendor sub-orders', function () {
         // Loyalty at 3.33%: percentOf(3000, 333) = 100, split [34, 33, 33] over three equal lines.
         config(['discounts.loyalty.basis_points' => 333]);
-        placeVendors();
+        createVendors();
         $category = Category::factory()->create(['slug' => 'misc']);
-        $first = placeProduct('First', $category, [1 => 1000]);
-        $second = placeProduct('Second', $category, [1 => 1000]);
-        $third = placeProduct('Third', $category, [2 => 1000]);
+        $first = productWithOffers([1 => 1000], category: $category, name: 'First');
+        $second = productWithOffers([1 => 1000], category: $category, name: 'Second');
+        $third = productWithOffers([2 => 1000], category: $category, name: 'Third');
         $customer = Customer::factory()->create();
         Order::factory()->count(3)->for($customer)->create();
 
@@ -451,9 +377,9 @@ describe('POST /api/orders', function () {
     });
 
     it('persists every sub-order as pending until its vendor is notified', function () {
-        $catalogue = placeReferenceCatalogue();
+        $catalogue = referenceCatalogue();
 
-        $response = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated();
+        $response = postJson('/api/orders', referencePayload($catalogue))->assertCreated();
 
         $statuses = SubOrder::query()->where('order_id', $response->json('data.id'))->orderBy('id')->pluck('status')->all();
 
@@ -462,8 +388,8 @@ describe('POST /api/orders', function () {
     });
 
     it('keeps the order\'s product, category and vendor names when the catalogue changes (D-29)', function () {
-        $catalogue = placeReferenceCatalogue();
-        $placed = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated()->json('data');
+        $catalogue = referenceCatalogue();
+        $placed = postJson('/api/orders', referencePayload($catalogue))->assertCreated()->json('data');
         $usbC = $placed['sub_orders'][0]['items'][0];
 
         $catalogue['usbC']->update(['name' => 'USB-C cable 2m']);
@@ -480,8 +406,8 @@ describe('POST /api/orders', function () {
     });
 
     it('keeps the order\'s prices when an offer changes after it was placed', function () {
-        $catalogue = placeReferenceCatalogue();
-        $placed = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated()->json('data');
+        $catalogue = referenceCatalogue();
+        $placed = postJson('/api/orders', referencePayload($catalogue))->assertCreated()->json('data');
 
         VendorOffer::query()->where('product_id', $catalogue['usbC']->id)->update(['price' => 5000]);
         VendorOffer::query()->where('product_id', $catalogue['headphones']->id)->where('vendor_id', 2)->delete();
@@ -495,9 +421,9 @@ describe('POST /api/orders', function () {
     });
 
     it('counts only prior orders for loyalty: the third order gets no loyalty discount', function () {
-        $catalogue = placeReferenceCatalogue(priorOrders: 2);
+        $catalogue = referenceCatalogue(priorOrders: 2);
 
-        $order = postJson('/api/orders', placeReferencePayload($catalogue))->assertCreated()->json('data');
+        $order = postJson('/api/orders', referencePayload($catalogue))->assertCreated()->json('data');
 
         $loyaltyRows = OrderItemDiscount::query()
             ->whereHas('orderItem.subOrder', fn (Builder $query): Builder => $query->where('order_id', $order['id']))
@@ -512,8 +438,8 @@ describe('POST /api/orders', function () {
     });
 
     it('gives the loyalty discount on the order after the third', function () {
-        $catalogue = placeReferenceCatalogue(priorOrders: 2);
-        $payload = placeReferencePayload($catalogue);
+        $catalogue = referenceCatalogue(priorOrders: 2);
+        $payload = referencePayload($catalogue);
 
         postJson('/api/orders', $payload)->assertCreated()->assertJsonPath('data.total', 30300);
 

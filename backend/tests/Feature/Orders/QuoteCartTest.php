@@ -2,69 +2,10 @@
 
 declare(strict_types=1);
 
-use App\Models\Category;
-use App\Models\Customer;
-use App\Models\Order;
-use App\Models\Product;
-use App\Models\Vendor;
-use App\Models\VendorOffer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 
 use function Pest\Laravel\postJson;
-
-/**
- * The reference cart from .claude/rules/30-discount-engine.md: vendors A (1), B (2), C (3); USB-C at
- * A 1000 / B 1100 / C 1200, Headphones at A 10500 / B 10000, Notebook at A 500 / C 500 (a tie).
- * The customer has `$priorOrders` orders already; 3 makes them loyal.
- *
- * @return array{customer: Customer, usbC: Product, headphones: Product, notebook: Product}
- */
-function quoteReferenceCatalogue(int $priorOrders = 3): array
-{
-    // Vendors first: the prior orders' factories create vendors of their own.
-    foreach ([1 => 'Vendor A', 2 => 'Vendor B', 3 => 'Vendor C'] as $id => $name) {
-        Vendor::factory()->create(['id' => $id, 'name' => $name]);
-    }
-
-    $electronics = Category::factory()->create(['name' => 'Electronics', 'slug' => 'electronics']);
-    $stationery = Category::factory()->create(['name' => 'Stationery', 'slug' => 'stationery']);
-
-    $usbC = Product::factory()->for($electronics)->create(['name' => 'USB-C cable']);
-    $headphones = Product::factory()->for($electronics)->create(['name' => 'Headphones']);
-    $notebook = Product::factory()->for($stationery)->create(['name' => 'Notebook']);
-
-    foreach ([[$usbC, 1, 1000], [$usbC, 2, 1100], [$usbC, 3, 1200], [$headphones, 1, 10500],
-        [$headphones, 2, 10000], [$notebook, 3, 500], [$notebook, 1, 500]] as [$product, $vendorId, $price]) {
-        VendorOffer::factory()->for($product)->create(['vendor_id' => $vendorId, 'price' => $price]);
-    }
-
-    $customer = Customer::factory()->create(['name' => 'Dana Loyal']);
-
-    if ($priorOrders > 0) {
-        Order::factory()->count($priorOrders)->for($customer)->create();
-    }
-
-    return ['customer' => $customer, 'usbC' => $usbC, 'headphones' => $headphones, 'notebook' => $notebook];
-}
-
-/**
- * 12 × USB-C, 2 × Headphones, 3 × Notebook.
- *
- * @param  array{customer: Customer, usbC: Product, headphones: Product, notebook: Product}  $catalogue
- * @return array{customer_id: int, items: list<array{product_id: int, quantity: int}>}
- */
-function quoteReferencePayload(array $catalogue): array
-{
-    return [
-        'customer_id' => $catalogue['customer']->id,
-        'items' => [
-            ['product_id' => $catalogue['usbC']->id, 'quantity' => 12],
-            ['product_id' => $catalogue['headphones']->id, 'quantity' => 2],
-            ['product_id' => $catalogue['notebook']->id, 'quantity' => 3],
-        ],
-    ];
-}
 
 /** @return array<string, int> */
 function quoteRowCounts(): array
@@ -97,14 +38,14 @@ function quoteWithoutOrderOnlyKeys(array $order): array
 
 describe('POST /api/cart/quote', function () {
     it('prices the reference cart to the exact cent: 28785 in total, Vendor A 11685, Vendor B 17100', function () {
-        $catalogue = quoteReferenceCatalogue();
+        $catalogue = referenceCatalogue();
 
         $category = fn (int $amount): array => ['rule_key' => 'category', 'label' => 'Electronics −10%', 'scope' => 'line', 'amount' => $amount];
         $loyalty = fn (int $amount): array => ['rule_key' => 'loyalty', 'label' => 'Loyal customer −5%', 'scope' => 'order', 'amount' => $amount];
         $electronics = ['slug' => 'electronics', 'name' => 'Electronics'];
 
         // Exact JSON: also proves the quote carries no id, placed_at, sub_orders[].id or sub_orders[].status.
-        postJson('/api/cart/quote', quoteReferencePayload($catalogue))
+        postJson('/api/cart/quote', referencePayload($catalogue))
             ->assertOk()
             ->assertExactJson(['data' => [
                 'customer' => ['id' => $catalogue['customer']->id, 'name' => 'Dana Loyal'],
@@ -163,7 +104,7 @@ describe('POST /api/cart/quote', function () {
     });
 
     it('leaves out the order-only keys instead of sending them as null', function () {
-        $quote = postJson('/api/cart/quote', quoteReferencePayload(quoteReferenceCatalogue()))->assertOk()->json('data');
+        $quote = postJson('/api/cart/quote', referencePayload(referenceCatalogue()))->assertOk()->json('data');
 
         expect($quote)->not->toHaveKey('id')
             ->and($quote)->not->toHaveKey('placed_at')
@@ -177,7 +118,7 @@ describe('POST /api/cart/quote', function () {
 
     it('writes no rows and queues no job', function () {
         Queue::fake();
-        $payload = quoteReferencePayload(quoteReferenceCatalogue());
+        $payload = referencePayload(referenceCatalogue());
         // The loyal customer's 3 prior orders already exist, so compare before and after.
         $before = quoteRowCounts();
 
@@ -191,7 +132,7 @@ describe('POST /api/cart/quote', function () {
 
     it('returns the same numbers as the order placed from the same cart', function () {
         Queue::fake();
-        $payload = quoteReferencePayload(quoteReferenceCatalogue());
+        $payload = referencePayload(referenceCatalogue());
 
         $quote = postJson('/api/cart/quote', $payload)->assertOk()->json('data');
         $order = postJson('/api/orders', $payload)->assertCreated()->json('data');
@@ -201,7 +142,7 @@ describe('POST /api/cart/quote', function () {
     });
 
     it('gives a customer who is not loyal no loyalty discount', function () {
-        $quote = postJson('/api/cart/quote', quoteReferencePayload(quoteReferenceCatalogue(priorOrders: 0)))
+        $quote = postJson('/api/cart/quote', referencePayload(referenceCatalogue(priorOrders: 0)))
             ->assertOk()
             ->json('data');
 

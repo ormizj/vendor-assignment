@@ -4,20 +4,11 @@ declare(strict_types=1);
 
 use App\Models\Category;
 use App\Models\Product;
-use App\Models\Vendor;
 use App\Models\VendorOffer;
 use Carbon\CarbonImmutable;
 
 use function Pest\Laravel\getJson;
 use function Pest\Laravel\travelTo;
-
-/** Vendors with fixed ids 1 (A), 2 (B) and 3 (C), so the last-resort tie-break by lowest vendor id is explicit. */
-function priceTimeVendors(): void
-{
-    foreach ([1 => 'Vendor A', 2 => 'Vendor B', 3 => 'Vendor C'] as $id => $name) {
-        Vendor::factory()->create(['id' => $id, 'name' => $name]);
-    }
-}
 
 /** An offer created the way a vendor would set a price: no explicit time, so the observer stamps it. */
 function priceTimeOffer(Product $product, int $vendorId, int $price): VendorOffer
@@ -33,7 +24,7 @@ function priceTimeStored(VendorOffer $offer): string
 
 describe('VendorOffer price_changed_at', function () {
     it('stamps the current time when an offer is created without one', function () {
-        priceTimeVendors();
+        createVendors();
         travelTo(CarbonImmutable::parse('2026-12-01 09:00:00'));
 
         $offer = priceTimeOffer(Product::factory()->create(), 1, 150);
@@ -42,14 +33,14 @@ describe('VendorOffer price_changed_at', function () {
     });
 
     it('casts price_changed_at to an immutable date', function () {
-        priceTimeVendors();
+        createVendors();
         $offer = priceTimeOffer(Product::factory()->create(), 1, 150);
 
         expect($offer->refresh()->price_changed_at)->toBeInstanceOf(CarbonImmutable::class);
     });
 
     it('keeps an explicit time given when the offer is created', function () {
-        priceTimeVendors();
+        createVendors();
         travelTo(CarbonImmutable::parse('2026-12-01 09:00:00'));
 
         $offer = VendorOffer::query()->create([
@@ -63,7 +54,7 @@ describe('VendorOffer price_changed_at', function () {
     });
 
     it('restarts the clock when the price changes', function () {
-        priceTimeVendors();
+        createVendors();
         travelTo(CarbonImmutable::parse('2026-12-01 09:00:00'));
         $offer = priceTimeOffer(Product::factory()->create(), 1, 150);
 
@@ -75,7 +66,7 @@ describe('VendorOffer price_changed_at', function () {
     });
 
     it('keeps an explicit time given together with a new price', function () {
-        priceTimeVendors();
+        createVendors();
         travelTo(CarbonImmutable::parse('2026-12-01 09:00:00'));
         $offer = priceTimeOffer(Product::factory()->create(), 1, 150);
 
@@ -86,7 +77,7 @@ describe('VendorOffer price_changed_at', function () {
     });
 
     it('keeps the time when a save does not change the price', function (Closure $save) {
-        priceTimeVendors();
+        createVendors();
         travelTo(CarbonImmutable::parse('2026-12-01 09:00:00'));
         $offer = priceTimeOffer(Product::factory()->create(), 1, 150);
 
@@ -102,7 +93,7 @@ describe('VendorOffer price_changed_at', function () {
     ]);
 
     it('lets a vendor that matched a price keep the line once the first vendor re-enters at that price', function () {
-        priceTimeVendors();
+        createVendors();
         $pens = Product::factory()
             ->for(Category::factory()->create(['name' => 'Stationery', 'slug' => 'stationery']))
             ->create(['name' => 'Ballpoint pens']);
