@@ -24,7 +24,7 @@ blueprint the code follows. When the code changes, update this document in the s
 | Bonus: product category | `CategoryDiscountRule` | `CategoryDiscountRuleTest` |
 | Bonus: `DiscountRuleInterface` with `CategoryDiscountRule`, `LoyaltyCustomerDiscountRule` | `app/Discounts/DiscountRuleInterface.php`; every rule implements it directly (D-16) | `CategoryDiscountRuleTest`, `LoyaltyCustomerDiscountRuleTest` |
 | Backend 4 / Task 2: one main order, sub-orders grouped by vendor | `VendorGrouper` builds one `QuotedSubOrder` per vendor (D-20); `OrderPlacer` persists one `Order` and one `SubOrder` per group | `VendorGrouperTest`, `PlaceOrderTest` › vendor grouping |
-| Backend 5 / Task 3: `NotifyVendorJob` per vendor sub-order | `OrderPlacer` dispatches it `afterCommit()` (D-08) | `PlaceOrderTest` › `Queue::assertPushed(NotifyVendorJob::class, N)`, with a closure that checks each job's sub-order; `PlaceOrderTransactionTest` (no job survives a rollback) |
+| Backend 5 / Task 3: `NotifyVendorJob` per vendor sub-order | `OrderPlacer` dispatches it `afterCommit()` (D-08) | `PlaceOrderTest` › `Queue::assertPushed(NotifyVendorJob::class, 2)` for a two-vendor cart, and `Queue::pushed()` matched one to one with the order's sub-orders; `PlaceOrderTransactionTest` (no job survives a rollback) |
 | Backend 6: log to `storage/logs/laravel.log` | `NotifyVendorJob::handle()` → `Log::info` on the default stack channel | `NotifyVendorJobTest` (`Log::spy()`) |
 | Backend 7: bind the discount rules and resolve them dynamically | `config/discounts.php` → `DiscountServiceProvider` tags them `discount.rules` → `DiscountEngine` | `DiscountRegistrationTest`: config → tags, and an extra tagged rule → engine (§6.3) |
 | Bonus tests: vendor grouping, lowest price, discount application, job dispatching | the test files in §10 | `PlaceOrderTest`, `VendorGrouperTest`, the rule tests, `DiscountEngineTest`, `NotifyVendorJobTest` |
@@ -52,7 +52,7 @@ sequenceDiagram
     participant J as NotifyVendorJob
 
     SPA->>C: POST /api/orders {customer_id, items}, optional Idempotency-Key
-    Note over C: CartRequest validates first (422 on failure)
+    Note over C: PlaceOrderRequest (CartRequest plus the Idempotency-Key header) validates first (422 on failure)
     C->>A: handle(CartInput, key)
     A->>Q: handle(CartInput)
     Q->>DB: load customer withCount(orders)
@@ -66,12 +66,14 @@ sequenceDiagram
     Q-->>A: Quote
     A->>O: place(Quote, ?IdempotencyKey)
     O->>DB: BEGIN, insert order, sub_orders, items, discounts
-    Note over O,DB: with a key, the order is inserted with createOrFirst; a key already held returns that order (a replay) and nothing is written
+    Note over O,DB: with a key, the order is inserted with createOrFirst, and a key already held returns that order (a replay) with nothing written
     O->>J: dispatch per sub-order, afterCommit
     O->>DB: COMMIT
     Note over O,J: jobs are queued only after the commit succeeds
     O-->>A: Order
-    A-->>C: PlacedOrder (the order with relations eager-loaded, and whether it is a replay)
+    Note over A: a replay whose cart fingerprint differs is a 422 on idempotency_key
+    A->>DB: reload the order withDetails()
+    A-->>C: PlacedOrder (the reloaded order, and whether it is a replay)
     C-->>SPA: 201 OrderResource (plus Idempotent-Replayed: true on a replay)
     J->>DB: queue worker runs handle()
     J->>J: Log::info Vendor notified of sub-order
@@ -108,6 +110,7 @@ erDiagram
     VENDORS ||--o{ SUB_ORDERS : fulfils
     SUB_ORDERS ||--|{ ORDER_ITEMS : contains
     PRODUCTS ||--o{ ORDER_ITEMS : "sold as"
+    VENDORS ||--o{ ORDER_ITEMS : supplies
     ORDER_ITEMS ||--o{ ORDER_ITEM_DISCOUNTS : carries
 ```
 
@@ -131,19 +134,24 @@ erDiagram
 - **Enums** (backed, cast on the models):
   - `SubOrderStatus { Pending, Notified }`. This is the job's idempotency flag (§5.6).
   - `DiscountScope { Line, Order }`
-  - Orders have no status column: there is no lifecycle (payment, shipping) in scope. The order's
+  - Orders have no status column: there is no lifecycle (payment, shipping) in scope (D-23). The order's
     `placed_at` in the API is its `created_at`.
 - **Customer vs. user:** `customers` is its own table. The skeleton's `users` table is the framework's
   authentication default and is left untouched; nothing uses it, because there is no authentication (D-07).
 - **Loyalty** is not a column. `Customer::is_loyal` is an accessor over `orders_count` (D-07). It counts
   **prior orders only** (D-18).
 
-Every model has a factory. The seeders build the demo catalogue:
-- three vendors and two or more categories
+Every model has a factory. `DatabaseSeeder` builds the demo catalogue:
+- three vendors and three categories (Electronics, Stationery, Home)
 - overlapping offers, including two exact ties decided by who set the price first (D-35): the Notebook goes
   to Vendor A, which set it before Vendor C, and the ballpoint pens to Vendor C, which set it before Vendor A
 - the products from the reference cart (§7)
+- a product with no offers (the Wall clock). The catalogue lists it with `best_offer: null`, and ordering it
+  is a 422 (D-26, D-32)
 - a loyal customer (three seeded orders) and a new customer
+
+The seeder runs `WithoutModelEvents`, so `VendorOfferObserver` doesn't fire. Each offer's `price_changed_at`
+is set explicitly, a number of days before the seeding time, which decides the two ties.
 
 Dana's three prior orders are fixed, not random (D-39): one Notebook from Vendor A at 500, one Coffee mug
 from Vendor B at 1200 and one Desk lamp from Vendor C at 3200, placed 21, 14 and 7 days before seeding. Each
@@ -262,7 +270,7 @@ Its constructor takes `iterable<DiscountRuleInterface> $rules`, which is the laz
    and can't win a tie (D-25).
 
 **Stage 2, order rules (they also compete):**
-1. Calculate `postStage1Subtotal = Σ (line.subtotal − stage-1 discount)`.
+1. Calculate `postStage1Subtotal = Σ (line.subtotal − stage-1 discount)` (`$orderBase` in the code).
 2. For each rule whose `scope()` is `Order`, build `DiscountContext(customer, base: postStage1Subtotal,
    line: null)`. Cap each amount at `postStage1Subtotal`, then keep the **largest**, with the same
    config-order tie-break and the same 0¢ rule. Order discounts don't stack with each other, just as line
@@ -305,7 +313,7 @@ Inside a single `DB::transaction()`:
 shows the stored snapshots. The scope eager-loads everything `OrderResource` touches: `customer`,
 `subOrders.items` and `subOrders.items.discounts`, with sub-orders by vendor id and items and discounts by id
 (the quote's order). `GET /api/orders/{id}` uses the same scope. `Model::shouldBeStrict()` turns any missed
-relation into an exception, not an N+1 query.
+relation into an exception, not an N+1 query (D-36).
 
 Everything an order shows is a snapshot taken at placement: every amount, every discount label, and the
 product, category and vendor names (D-29). The ids still point at the live catalogue rows, so renaming a
@@ -329,16 +337,18 @@ otherwise discarded (D-38, trade-offs).
 `OrderController` answers 201 either way and adds `Idempotent-Replayed: true` to a replay. A concurrent
 repeat takes the same path as a sequential one. Its insert blocks until the first commits (on the index entry
 in MySQL or PostgreSQL, on the write lock in SQLite), then fails on the unique index and finds that order.
-This is reasoning, not a test: the suite sends one request at a time. If the first request rolls back, its key is never stored, so a retry with the
-same key places the order. The quote endpoint ignores the header.
+This is reasoning, not a test: the suite sends one request at a time. If the first request rolls back, its
+key is never stored, so a retry with the same key places the order. The quote endpoint ignores the header.
 
 ### 5.6 `NotifyVendorJob`
-- `implements ShouldQueue`, with `Queueable` and `SerializesModels`. Its constructor takes the `SubOrder`.
+- `implements ShouldQueue` and uses Laravel's `Illuminate\Foundation\Queue\Queueable` trait, which bundles
+  `Dispatchable`, `InteractsWithQueue`, `Queueable` and `SerializesModels`. Its constructor takes the
+  `SubOrder`.
 - `public int $tries = 3; public array $backoff = [10, 60];`
 - `handle()`:
-  1. Reload the sub-order. If its status is already `Notified`, return. This makes the job idempotent.
-  2. Load the item count (`withCount('items')`): the number of order items, one per product, not the units.
-     The vendor name is the sub-order's snapshot.
+  1. Reload the sub-order and its item count in one query (`withCount('items')`). The count is the number
+     of order items, one per product, not the units. The vendor name is the sub-order's snapshot.
+  2. If its status is already `Notified`, return. This makes the job idempotent.
   3. Call `Log::info('Vendor notified of sub-order', [order_id, sub_order_id, vendor_id, vendor_name,
      item_count, total])`. This goes to the default `stack` channel, so it lands in
      `storage/logs/laravel.log`.
@@ -414,12 +424,15 @@ return [
 ```
 ```php
 // DiscountServiceProvider::register()
-$this->app->tag(config('discounts.rules'), 'discount.rules');
-$this->app->bind(DiscountEngine::class,
-    fn (Application $app) => new DiscountEngine($app->tagged('discount.rules')));
+$this->app->tag(Config::array('discounts.rules'), 'discount.rules');
+
+$this->app->bind(
+    DiscountEngine::class,
+    fn (Application $app): DiscountEngine => new DiscountEngine($app->tagged('discount.rules')),
+);
 ```
 Each rule gets its parameters through Laravel's contextual `#[Config]` attribute, for example
-`public function __construct(#[Config('discounts.category')] private array $rates)`. There are no magic
+`public function __construct(#[Config('discounts.category')] private readonly array $rates)`. There are no magic
 numbers in the classes, and a unit test can call `new CategoryDiscountRule(['electronics' => 1000])`.
 
 **Adding a rule** takes one class and one config line. For example, a weekend discount:
@@ -432,12 +445,14 @@ numbers in the classes, and a unit test can call `new CategoryDiscountRule(['ele
 **How the test proves it** (`tests/Feature/Discounts/DiscountRegistrationTest.php`). The tags are
 registered once, when the app boots, and `Container::tag()` only appends. So a test can't change
 `config('discounts.rules')` afterwards and expect a new rule; re-registering the provider would tag every
-rule twice. The proof therefore checks the two links in the chain separately:
+rule twice. The proof therefore checks the two links in the chain separately, plus a control:
 1. **Config → tags:** the classes behind `app()->tagged('discount.rules')` equal
    `config('discounts.rules')`, in the same order.
 2. **Tags → engine → API:** the test tags a test-only `FakeOrderRule` (`app()->tag(FakeOrderRule::class,
    'discount.rules')`), then calls `POST /api/cart/quote`. The fake rule's discount appears in the
    response, and no production class was touched.
+3. **Negative control:** without that `tag()` call, the same kind of quote has no discount at all, so the
+   discount in step 2 comes from the tag and nothing else.
 
 Together they show that a rule listed in config reaches the order pipeline with no code change.
 
@@ -454,12 +469,15 @@ on the order, and then split into whole cents by `allocate`.
 | `percentOf(int $cents, int $bp): int` | Rounds to the nearest cent, an exact half up: `intdiv($cents * $bp + 5000, 10000)`. There is no minimum, so 5% of 9¢ (0.45¢) is 0¢ (D-24) |
 | `allocate(int $amount, list<int> $weights): list<int>` | Largest-remainder method: floor each share `amount × wᵢ / Σw`, then give the leftover cents one at a time to the largest remainders, breaking ties by position. The result always sums to `amount`. If every weight is 0, every share is 0. |
 
+Both methods throw `InvalidArgumentException` on a negative input (cents, basis points, amount or weight).
+
 **Allocation leftover example:** `allocate(10, [1, 1, 1])` floors to `[3, 3, 3]`, which leaves 1 cent. The
 remainders are equal, so the first line gets it: `[4, 3, 3]`.
 
 ### Reference cart, worked end to end
-The customer is loyal, and the config is the one shown in §6.3. This exact cart is a feature test
-(`30-discount-engine.md`).
+The customer is loyal, and the config is the one shown in §6.3. `30-discount-engine.md` requires this exact
+cart as a test. `PlaceOrderTest` and `QuoteCartTest` assert it to the cent through the API, and
+`DiscountEngineTest` asserts it at the engine.
 
 | Line | Vendor | Subtotal | Stage 1 (best line rule) | After stage 1 | Loyalty share | Final |
 |---|---|---|---|---|---|---|
@@ -505,8 +523,8 @@ the preview and gives it one; our quote stores nothing). On the frontend, `Order
     "sub_orders": [
       {
         "id": 77,
-        "vendor": { "id": 1, "name": "Vendor A" },
         "status": "pending",
+        "vendor": { "id": 1, "name": "Vendor A" },
         "subtotal": 13500,
         "discount_total": 1815,
         "total": 11685,
@@ -549,9 +567,9 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
 
 | Status | When | Source |
 |---|---|---|
-| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, an id or quantity that isn't a JSON integer (`"12"`, `12.0`, `true`; D-37), `items` empty, not a list (D-37) or over 500 lines (D-34), unknown `customer_id`; a subtotal over $999,999.99 on `items` (D-28); an `Idempotency-Key` over 255 characters, or reused with a different cart (D-38) | `CartRequest`, `PlaceOrderRequest`, `PlaceOrder`, using Laravel's standard `{message, errors}` shape |
-| 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id, one longer than 18 digits, or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, the route's `[0-9]{1,18}` constraint (D-27); JSON rendering in `bootstrap/app.php` |
-| 500 | An unexpected failure. The transaction rolls back and no job is queued | `APP_DEBUG=false` outside local, so no stack trace leaks |
+| 422 | Invalid cart: unknown or offer-less product, duplicate `product_id`, quantity not an integer from 1 to 9999, an id or quantity that isn't a JSON integer (`"12"`, `12.0`, `true`; D-37), `items` empty, not a list (D-37) or over 500 lines (D-34), unknown `customer_id`; a subtotal over $999,999.99 on `items` (D-28); an `Idempotency-Key` over 255 characters, or reused with a different cart (D-38) | `CartRequest`, `PlaceOrderRequest`, `QuoteCart` (the subtotal cap), `PriceResolver` (an offer gone since validation) and `PlaceOrder` (a reused key), using Laravel's standard `{message, errors}` shape |
+| 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id, one longer than 18 digits, or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, the route's `[0-9]{1,18}` constraint (D-27); JSON rendering in `bootstrap/app.php` (D-36) |
+| 500 | An unexpected failure. The transaction rolls back and no job is queued | No stack trace leaks as long as `APP_DEBUG` is false, which a deployment must ensure: `config/app.php` defaults it to false when unset, and `.env.example` turns it on for local development |
 
 **One origin, no CORS (D-30):** the Vite dev server proxies `/api` to `http://127.0.0.1:8000`, and
 `api/client.ts` calls relative `/api/...` paths, so the browser only ever talks to one origin. Laravel's
@@ -573,27 +591,27 @@ test needs, as set up in `tests/Pest.php`:
 
 | File | Proves |
 |---|---|
-| `tests/Unit/Support/MoneyTest.php` | rounding half up; `allocate` sums exactly, including a leftover case and the largest allowed subtotal |
-| `tests/Unit/Discounts/QuantityThresholdDiscountRuleTest.php` | 9 / 10 / 11 units (dataset); highest tier wins; amount and label |
-| `tests/Unit/Discounts/CategoryDiscountRuleTest.php` | a mapped category applies, an unmapped one doesn't; amount and label |
-| `tests/Unit/Discounts/DiscountEngineTest.php` | the engine built from hand-made rules: the best line rule wins whichever is listed first (category over quantity, and quantity over category at a higher rate); the quantity rule applies where no category rule does; the config-order tie-break; the best order rule wins; allocation sums exactly, including a leftover case; no line below 0 |
-| `tests/Feature/Orders/PriceResolverTest.php` | the cheapest offer wins; an exact tie goes to the offer that reached that price first, and identical times to the lowest vendor id; cart order kept; one offers query for any cart size; a product with no offer is a 422 keyed `items.N.product_id` |
-| `tests/Feature/Models/VendorOfferPriceTimeTest.php` | `VendorOfferObserver`: creating an offer sets `price_changed_at`, an explicit time is kept, a price change restarts it, and saving the same price or another attribute keeps it; a vendor that matches a price later doesn't take the tie, and one that raises and drops back loses its place (D-35) |
-| `tests/Unit/Orders/VendorGrouperTest.php` | one group per vendor, sorted by vendor id, each with exactly its own lines; the totals add up |
-| `tests/Feature/Discounts/LoyaltyCustomerDiscountRuleTest.php` | applies for a loyal customer and not otherwise; amount and label (reads the `is_loyal` accessor, so it needs the app) |
-| `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 2 orders and true at 3 |
-| `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order |
-| `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API (§6.3) |
-| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, N)` with a closure that checks each job's sub-order; the reference cart (28785 / 11685 / 17100); all three rule types in one order, with quantity and category each winning a line and a leftover loyalty cent (13062 / 4512 / 8550); the quantity threshold at 9 / 10 / 11 units; a leftover cent split across vendor sub-orders; price and name snapshots; loyalty from prior orders only |
-| `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset, including a string, float or boolean where an integer belongs and `items` sent as an object (D-37); every copy of a repeated id is flagged; the line cap (500 lines pass the count, 501 are rejected on `items`); the subtotal cap at $999,999.99 and one cent over |
-| `tests/Feature/Orders/QuoteCartTest.php` | the quote matches the placed order exactly and writes no rows |
-| `tests/Feature/Orders/IdempotencyKeyTest.php` | the same key twice gives one order, two jobs and a replay marked `Idempotent-Replayed`; a replay returns the stored totals after a price change; a key reused with another cart is a 422 that writes nothing; no key, or different keys, give separate orders; a blank key is no key; 255 characters pass and 256 fail; a key in the body is ignored; a rolled-back placement leaves the key free for a retry; the quote ignores the header (D-38) |
-| `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way writes nothing and notifies nobody, which fails without `afterCommit()` or without the transaction |
-| `tests/Feature/Orders/ShowOrderTest.php` | the order shape; a JSON 404 "Order not found." for an unknown id |
-| `tests/Feature/CatalogTest.php` | products with their best offer (including `null`); customers with `orders_count` and `is_loyal` |
-| `tests/Feature/HealthCheckTest.php` | the skeleton's `/up` health route still answers (kept from the Laravel skeleton) |
-| `tests/Feature/Jobs/NotifyVendorJobTest.php` | `handle()` logs the message and context (`Log::spy()`); a second run is a no-op (it needs a persisted `SubOrder`) |
-| `tests/Feature/ApiErrorsTest.php` | (existing) JSON 404 for an unknown API route |
+| `tests/Unit/Support/MoneyTest.php` | rounding half up; `allocate` sums exactly, including leftover cases (ties by position, otherwise the largest remainder) and the largest allowed subtotal; a zero weight gets no share, and no share exceeds its weight |
+| `tests/Unit/Discounts/QuantityThresholdDiscountRuleTest.php` | 9 / 10 / 11 units (dataset); highest tier wins, whatever order the tiers are configured in; amount and label, including a fractional percentage; no tiers, no discount |
+| `tests/Unit/Discounts/CategoryDiscountRuleTest.php` | a mapped category applies at any quantity, an unmapped one doesn't; the match is on the slug, not the name; amount and label |
+| `tests/Unit/Discounts/DiscountEngineTest.php` | the engine built from hand-made rules, fed through the same rewindable generator `tagged()` returns: the reference cart; the best line rule wins whichever is listed first (category over quantity, and quantity over category at a higher rate); the quantity rule applies where no category rule does; line discounts never stack, are capped at the line subtotal and compared after capping; a line discount that rounds to 0¢ isn't recorded; the config-order tie-break in both stages; the best order rule wins on the post-stage-1 subtotal; allocation is weighted by post-stage-1 values and sums exactly, including a leftover case; a 0¢ share isn't recorded; no line below 0 |
+| `tests/Feature/Orders/PriceResolverTest.php` | the cheapest offer wins, however recently it was set; an exact tie goes to the offer that reached that price first, and identical times to the lowest vendor id; cart order kept, with the product and category names; one offers query, four queries in all with the eager loads, for a five-product cart; a product with no offer makes `resolve()` throw a `ValidationException` keyed `items.N.product_id` (the HTTP 422 for that case comes from `HasAvailableOffer`, in `CartValidationTest`) |
+| `tests/Feature/Models/VendorOfferPriceTimeTest.php` | `VendorOfferObserver`: creating an offer sets `price_changed_at`, an explicit time is kept (also with a new price), a price change restarts it, and saving the same price or another attribute keeps it; through `GET /api/products`, a vendor that matches a price later doesn't take the tie, and one that raises and drops back loses its place (D-35) |
+| `tests/Unit/Orders/VendorGrouperTest.php` | one group per vendor, sorted by vendor id, each with exactly its own lines in cart order; no lines give no groups; the totals add up, including the `QuotedSubOrder::fromLines()` and `QuotedLine` sums |
+| `tests/Feature/Discounts/LoyaltyCustomerDiscountRuleTest.php` | applies for a loyal customer and not otherwise; amount and label; the rate comes from `discounts.loyalty.basis_points` when resolved from the container (it reads the `is_loyal` accessor and the config, so it needs the app) |
+| `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 0 and 2 orders and true at 3 and 4; the minimum comes from `discounts.loyalty.min_orders`; only the customer's own orders count; reading it without `withCount('orders')` throws `MissingAttributeException` (D-36) |
+| `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order; an item gets its sub-order's vendor |
+| `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API, plus the untagged control (§6.3) |
+| `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, 2)`, and `Queue::pushed()` matched one to one with the order's sub-orders; the reference cart, stored and as the exact 201 response (28785 / 11685 / 17100); all three rule types in one order, with quantity and category each winning a line and a leftover loyalty cent (13062 / 4512 / 8550); the quantity threshold at 9 / 10 / 11 units; a leftover cent split across vendor sub-orders; sub-orders stored `pending`; price and name snapshots; loyalty from prior orders only |
+| `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset, each writing no rows and queueing no job: among them a string or boolean for any id or quantity, a float quantity (`1.5`, and `12.0` sent as raw JSON), and `items` sent as an object (D-37); quantities 1 and 9999 pass; every copy of a repeated id is flagged; the line cap (500 lines pass the count, 501 are rejected on `items`); the subtotal cap: exactly $999,999.99 is priced to the cent, and one cent over is rejected |
+| `tests/Feature/Orders/QuoteCartTest.php` | the reference cart to the cent; the quote matches the placed order apart from the order-only keys, which it leaves out rather than sending as `null`; it writes no rows and queues no job; a customer who isn't loyal gets no loyalty discount |
+| `tests/Feature/Orders/IdempotencyKeyTest.php` | the same key twice gives one order, a replay marked `Idempotent-Replayed`, and only the first request's two jobs (one per vendor sub-order); a replay returns the stored totals after a price change; a key reused with another cart is a 422 that writes nothing, and the same lines in another order count as another cart; a repeat is validated and priced before its key is looked up, so a cart that became invalid gets a 422; no key, or different keys, give separate orders; a blank key is no key; 255 characters pass and 256 fail; a key in the body is ignored; a rolled-back placement leaves the key free for a retry; the quote ignores the header (D-38) |
+| `tests/Feature/Orders/PlaceOrderTransactionTest.php` | with the real (sync) queue: each vendor is notified once the order commits; a failure part-way (a `SubOrder::creating` hook throwing on Vendor B) writes nothing and notifies nobody. The test is built to fail without `afterCommit()` or without the transaction, though it doesn't run those variants |
+| `tests/Feature/Orders/ShowOrderTest.php` | the order shape as exact JSON, with `placed_at` in ISO-8601 equal to `created_at`, a notified sub-order and the discount summary grouped from the stored rows; a JSON 404 "Order not found." for an unknown id; a JSON 404, not a 500, for a non-numeric id or one over 18 digits |
+| `tests/Feature/CatalogTest.php` | products in id order with their category and best offer, including the price-time tie-break and `null` when nothing is offered; customers in id order with `orders_count` and `is_loyal`; exactly the contract keys for both |
+| `tests/Feature/HealthCheckTest.php` | the skeleton's `/up` health route still answers (this test replaced the skeleton's `ExampleTest`) |
+| `tests/Feature/Jobs/NotifyVendorJobTest.php` | `handle()` logs the message and context (`Log::spy()`), with the vendor name stored on the sub-order even after a rename (D-29), and marks the sub-order `Notified`; a second run is a no-op, and an already-notified sub-order isn't logged; `ShouldQueue` with `tries` 3 and `backoff` [10, 60] (it needs a persisted `SubOrder`) |
+| `tests/Feature/ApiErrorsTest.php` | a JSON 404 with a `message` for an unknown API route |
 
 ---
 
