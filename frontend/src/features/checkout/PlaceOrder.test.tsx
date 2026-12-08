@@ -285,7 +285,7 @@ describe('placing the order', () => {
     expect(storedCart()).toMatchObject({ customer_id: 1, checkout_key: null })
   })
 
-  it("locks the customer while the order is being placed, so a failure can't lose its cart", async () => {
+  it("locks the customer and keeps them on the page while the order is being placed, so a failure can't lose its cart", async () => {
     const pending = deferred<Order>()
     vi.spyOn(api, 'placeOrder').mockReturnValue(pending.promise)
     storeReferenceCart()
@@ -294,6 +294,7 @@ describe('placing the order', () => {
     await user.click(button)
 
     expect(screen.getByRole('combobox', { name: 'Customer' })).toBeDisabled()
+    expect(screen.queryByRole('link', { name: 'Back to the cart' })).not.toBeInTheDocument()
     await act(async () => pending.resolve(referenceOrder))
     await screen.findByRole('heading', { level: 1, name: 'Order #4' })
     expect(screen.getByRole('combobox', { name: 'Customer' })).toBeEnabled()
@@ -362,19 +363,6 @@ describe('placing the order', () => {
     expect(
       within(vendorSection('Vendor A')).queryByText('The product has no available offer.'),
     ).not.toBeInTheDocument()
-  })
-
-  it('keeps the customer on the page while the order is being placed', async () => {
-    const pending = deferred<Order>()
-    vi.spyOn(api, 'placeOrder').mockReturnValue(pending.promise)
-    storeReferenceCart()
-    const { user, button } = await openReview()
-
-    await user.click(button)
-
-    expect(screen.queryByRole('link', { name: 'Back to the cart' })).not.toBeInTheDocument()
-    await act(async () => pending.resolve(referenceOrder))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Order #4' })).toBeInTheDocument()
   })
 
   it("locks the cart while the order is being placed, so an edit can't drop its outcome", async () => {
