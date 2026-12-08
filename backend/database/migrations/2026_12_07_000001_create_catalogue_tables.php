@@ -38,7 +38,7 @@ return new class extends Migration
             // VendorOfferObserver stamps it when an Eloquent save changes the price; the default covers a raw insert.
             $table->timestamp('price_changed_at')->useCurrent();
             $table->unique(['product_id', 'vendor_id']);
-            $table->index(['product_id', 'price', 'price_changed_at']); // lowest-price lookup, in tie-break order
+            $table->index(['product_id', 'price', 'price_changed_at']); // lowest-price lookup; the final vendor_id tie-break is sorted, not indexed
         });
     }
 
