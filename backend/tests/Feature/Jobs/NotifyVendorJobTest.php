@@ -8,7 +8,6 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\SubOrder;
 use App\Models\Vendor;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\Log;
 
 use function Pest\Laravel\freezeSecond;
@@ -119,13 +118,5 @@ describe('NotifyVendorJob', function () {
 
         $log->shouldNotHaveReceived('info');
         expect($subOrder->refresh()->status)->toBe(SubOrderStatus::Notified);
-    });
-
-    it('is a queued job retried 3 times with a 10 then 60 second backoff', function () {
-        $job = new NotifyVendorJob(SubOrder::factory()->create());
-
-        expect($job)->toBeInstanceOf(ShouldQueue::class)
-            ->and($job->tries)->toBe(3)
-            ->and($job->backoff)->toBe([10, 60]);
     });
 });

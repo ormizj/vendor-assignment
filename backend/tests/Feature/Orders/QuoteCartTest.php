@@ -103,19 +103,6 @@ describe('POST /api/cart/quote', function () {
             ]]);
     });
 
-    it('leaves out the order-only keys instead of sending them as null', function () {
-        $quote = postJson('/api/cart/quote', referencePayload(referenceCatalogue()))->assertOk()->json('data');
-
-        expect($quote)->not->toHaveKey('id')
-            ->and($quote)->not->toHaveKey('placed_at')
-            ->and(array_keys($quote['customer']))->toEqualCanonicalizing(['id', 'name']);
-
-        foreach ($quote['sub_orders'] as $subOrder) {
-            expect($subOrder)->not->toHaveKey('id')
-                ->and($subOrder)->not->toHaveKey('status');
-        }
-    });
-
     it('writes no rows and queues no job', function () {
         Queue::fake();
         $payload = referencePayload(referenceCatalogue());

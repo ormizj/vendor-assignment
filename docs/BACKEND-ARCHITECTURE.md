@@ -589,6 +589,11 @@ test needs, as set up in `tests/Pest.php`:
 - **`tests/Feature`** boots the app with `RefreshDatabase` and uses factories, never the seeders. A test
   goes here when it needs config, the container, a model accessor or the database, even if it tests one
   class.
+- **Shared fixtures** live in `tests/Pest.php`: `createVendors()` (Vendor A, B and C with ids 1, 2 and 3),
+  `productWithOffers()`, and the reference cart's `referenceCatalogue()` and `referencePayload()`.
+- **Each figure is asserted once per layer** (D-52). The reference cart is checked once in the engine and
+  once over HTTP with its stored rows. A test that only restates another test, a constant or a framework
+  feature is left out.
 
 | File | Proves |
 |---|---|
@@ -601,7 +606,6 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Unit/Orders/VendorGrouperTest.php` | one group per vendor, sorted by vendor id, each with exactly its own lines in cart order; no lines give no groups; the totals add up, including the `QuotedSubOrder::fromLines()` and `QuotedLine` sums |
 | `tests/Feature/Discounts/LoyaltyCustomerDiscountRuleTest.php` | applies for a loyal customer and not otherwise; amount and label; the rate comes from `discounts.loyalty.basis_points` when resolved from the container (it reads the `is_loyal` accessor and the config, so it needs the app) |
 | `tests/Feature/Discounts/CustomerLoyaltyTest.php` | `is_loyal` is false at 0 and 2 orders and true at 3 and 4; the minimum comes from `discounts.loyalty.min_orders`; only the customer's own orders count; reading it without `withCount('orders')` throws `MissingAttributeException` (D-36) |
-| `tests/Feature/Models/OrderFactoryTest.php` | an `Order` factory gives one sub-order and one item whose totals match; a `SubOrder` or `OrderItem` made on its own leaves one sub-order on its order; an item gets its sub-order's vendor |
 | `tests/Feature/Discounts/DiscountRegistrationTest.php` | config → tags → engine → API, plus the untagged control (§6.3) |
 | `tests/Feature/Orders/PlaceOrderTest.php` | vendor grouping; lowest price and the tie-break; discounts stored per item; order and sub-order totals; `Queue::assertPushed(NotifyVendorJob::class, 2)`, and `Queue::pushed()` matched one to one with the order's sub-orders; the reference cart, stored and as the exact 201 response (28785 / 11685 / 17100); all three rule types in one order, with quantity and category each winning a line and a leftover loyalty cent (13062 / 4512 / 8550); the quantity threshold at 9 / 10 / 11 units; a leftover cent split across vendor sub-orders; sub-orders stored `pending`; price and name snapshots; loyalty from prior orders only |
 | `tests/Feature/Orders/CartValidationTest.php` | each 422 case, run against both cart endpoints with a dataset, each writing no rows and queueing no job: among them a string or boolean for any id or quantity, a float quantity (`1.5`, and `12.0` sent as raw JSON), and `items` sent as an object (D-37); quantities 1 and 9999 pass; every copy of a repeated id is flagged; the line cap (500 lines pass the count, 501 are rejected on `items`); the subtotal cap: exactly $999,999.99 is priced to the cent, and one cent over is rejected |
@@ -611,7 +615,7 @@ test needs, as set up in `tests/Pest.php`:
 | `tests/Feature/Orders/ShowOrderTest.php` | the order shape as exact JSON, with `placed_at` in ISO-8601 equal to `created_at`, a notified sub-order and the discount summary grouped from the stored rows; a JSON 404 "Order not found." for an unknown id; a JSON 404, not a 500, for a non-numeric id or one over 18 digits |
 | `tests/Feature/CatalogTest.php` | products in id order with their category and best offer, including the price-time tie-break and `null` when nothing is offered; customers in id order with `orders_count` and `is_loyal`; exactly the contract keys for both |
 | `tests/Feature/HealthCheckTest.php` | the skeleton's `/up` health route still answers (this test replaced the skeleton's `ExampleTest`) |
-| `tests/Feature/Jobs/NotifyVendorJobTest.php` | `handle()` logs the message and context (`Log::spy()`), with the vendor name stored on the sub-order even after a rename (D-29), and marks the sub-order `Notified`; a second run is a no-op, and an already-notified sub-order isn't logged; `ShouldQueue` with `tries` 3 and `backoff` [10, 60] (it needs a persisted `SubOrder`) |
+| `tests/Feature/Jobs/NotifyVendorJobTest.php` | `handle()` logs the message and context (`Log::spy()`), with the vendor name stored on the sub-order even after a rename (D-29), and marks the sub-order `Notified`; a second run is a no-op, and an already-notified sub-order isn't logged (it needs a persisted `SubOrder`). That the job is queued is proven by `Queue::assertPushed` in `PlaceOrderTest` |
 | `tests/Feature/ApiErrorsTest.php` | a JSON 404 with a `message` for an unknown API route |
 
 ---

@@ -31,13 +31,6 @@ function loyaltyRuleContext(Customer $customer, int $base = 30300): DiscountCont
 }
 
 describe('LoyaltyCustomerDiscountRule', function () {
-    it('identifies itself as the order-scope loyalty rule', function () {
-        $rule = new LoyaltyCustomerDiscountRule(500);
-
-        expect($rule->key())->toBe('loyalty')
-            ->and($rule->scope())->toBe(DiscountScope::Order);
-    });
-
     it('gives a loyal customer 5% of the order base: 1515 on the reference cart\'s 30300', function () {
         $rule = new LoyaltyCustomerDiscountRule(500);
 

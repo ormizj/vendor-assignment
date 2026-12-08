@@ -18,13 +18,6 @@ function quantityRuleContext(int $quantity, int $unitPrice = 1000): DiscountCont
 }
 
 describe('QuantityThresholdDiscountRule', function () {
-    it('identifies itself as the line-scope quantity rule', function () {
-        $rule = new QuantityThresholdDiscountRule([10 => 500]);
-
-        expect($rule->key())->toBe('quantity')
-            ->and($rule->scope())->toBe(DiscountScope::Line);
-    });
-
     it('applies from the threshold quantity upwards and not below it', function (int $quantity, ?int $expectedAmount) {
         $rule = new QuantityThresholdDiscountRule([10 => 500]);
 

@@ -10,7 +10,6 @@ use App\Models\Customer;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderItemDiscount;
-use App\Models\Product;
 use App\Models\SubOrder;
 use App\Models\Vendor;
 use App\Models\VendorOffer;
@@ -130,54 +129,7 @@ describe('POST /api/orders', function () {
             ->toBe(['vendor_id' => 3, 'unit_price' => 800, 'line_subtotal' => 2400]);
     });
 
-    it('stores each applied discount on its item', function () {
-        $catalogue = referenceCatalogue();
-
-        $orderId = postJson('/api/orders', referencePayload($catalogue))->assertCreated()->json('data.id');
-
-        $category = 'Electronics −10%';
-        $loyalty = 'Loyal customer −5%';
-
-        expect(placeStoredDiscounts($orderId, $catalogue['usbC']->id))->toBe([
-            ['rule_key' => 'category', 'label' => $category, 'scope' => DiscountScope::Line, 'amount' => 1200],
-            ['rule_key' => 'loyalty', 'label' => $loyalty, 'scope' => DiscountScope::Order, 'amount' => 540],
-        ])
-            ->and(placeStoredDiscounts($orderId, $catalogue['headphones']->id))->toBe([
-                ['rule_key' => 'category', 'label' => $category, 'scope' => DiscountScope::Line, 'amount' => 2000],
-                ['rule_key' => 'loyalty', 'label' => $loyalty, 'scope' => DiscountScope::Order, 'amount' => 900],
-            ])
-            ->and(placeStoredDiscounts($orderId, $catalogue['notebook']->id))->toBe([
-                ['rule_key' => 'loyalty', 'label' => $loyalty, 'scope' => DiscountScope::Order, 'amount' => 75],
-            ]);
-    });
-
-    it('persists the reference cart totals exactly: order 28785, Vendor A 11685, Vendor B 17100', function () {
-        $catalogue = referenceCatalogue();
-
-        $orderId = postJson('/api/orders', referencePayload($catalogue))->assertCreated()->json('data.id');
-
-        $order = Order::with('subOrders.items')->findOrFail($orderId);
-        $subOrders = $order->subOrders->sortBy('vendor_id')->values();
-        $items = $subOrders->flatMap(fn (SubOrder $subOrder) => $subOrder->items)->keyBy('product_id');
-        $line = fn (Product $product): array => $items[$product->id]->only(['vendor_id', 'quantity', 'unit_price', 'line_subtotal', 'discount_total', 'line_total']);
-
-        expect($order->only(['customer_id', 'currency', 'subtotal', 'discount_total', 'total']))->toBe([
-            'customer_id' => $catalogue['customer']->id,
-            'currency' => 'USD',
-            'subtotal' => 33500,
-            'discount_total' => 4715,
-            'total' => 28785,
-        ])
-            ->and($subOrders->map->only(['vendor_id', 'subtotal', 'discount_total', 'total'])->all())->toBe([
-                ['vendor_id' => 1, 'subtotal' => 13500, 'discount_total' => 1815, 'total' => 11685],
-                ['vendor_id' => 2, 'subtotal' => 20000, 'discount_total' => 2900, 'total' => 17100],
-            ])
-            ->and($line($catalogue['usbC']))->toBe(['vendor_id' => 1, 'quantity' => 12, 'unit_price' => 1000, 'line_subtotal' => 12000, 'discount_total' => 1740, 'line_total' => 10260])
-            ->and($line($catalogue['headphones']))->toBe(['vendor_id' => 2, 'quantity' => 2, 'unit_price' => 10000, 'line_subtotal' => 20000, 'discount_total' => 2900, 'line_total' => 17100])
-            ->and($line($catalogue['notebook']))->toBe(['vendor_id' => 1, 'quantity' => 3, 'unit_price' => 500, 'line_subtotal' => 1500, 'discount_total' => 75, 'line_total' => 1425]);
-    });
-
-    it('returns the reference cart with 201 and the exact cents', function () {
+    it('places the reference cart: 201 with the exact cents, and the same figures and discount rows stored', function () {
         $catalogue = referenceCatalogue();
 
         $response = postJson('/api/orders', referencePayload($catalogue))->assertCreated();
@@ -248,6 +200,30 @@ describe('POST /api/orders', function () {
                 ],
             ],
         ]]);
+
+        // The rows behind the response. The line snapshots are read back in the D-29 tests below.
+        $stored = fn (string $ruleKey, int $amount): array => [
+            'rule_key' => $ruleKey,
+            'label' => $ruleKey === 'category' ? 'Electronics −10%' : 'Loyal customer −5%',
+            'scope' => $ruleKey === 'category' ? DiscountScope::Line : DiscountScope::Order,
+            'amount' => $amount,
+        ];
+
+        expect($order->only(['customer_id', 'currency', 'subtotal', 'discount_total', 'total']))->toBe([
+            'customer_id' => $catalogue['customer']->id,
+            'currency' => 'USD',
+            'subtotal' => 33500,
+            'discount_total' => 4715,
+            'total' => 28785,
+        ])
+            ->and(SubOrder::query()->where('order_id', $order->id)->orderBy('vendor_id')->get()
+                ->map->only(['vendor_id', 'subtotal', 'discount_total', 'total'])->all())->toBe([
+                    ['vendor_id' => 1, 'subtotal' => 13500, 'discount_total' => 1815, 'total' => 11685],
+                    ['vendor_id' => 2, 'subtotal' => 20000, 'discount_total' => 2900, 'total' => 17100],
+                ])
+            ->and(placeStoredDiscounts($order->id, $catalogue['usbC']->id))->toBe([$stored('category', 1200), $stored('loyalty', 540)])
+            ->and(placeStoredDiscounts($order->id, $catalogue['headphones']->id))->toBe([$stored('category', 2000), $stored('loyalty', 900)])
+            ->and(placeStoredDiscounts($order->id, $catalogue['notebook']->id))->toBe([$stored('loyalty', 75)]);
     });
 
     it('queues one NotifyVendorJob per sub-order, never per item, each carrying its own sub-order', function () {

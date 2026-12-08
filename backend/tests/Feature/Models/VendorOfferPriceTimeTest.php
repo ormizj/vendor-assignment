@@ -32,13 +32,6 @@ describe('VendorOffer price_changed_at', function () {
         expect(priceTimeStored($offer))->toBe('2026-12-01 09:00:00');
     });
 
-    it('casts price_changed_at to an immutable date', function () {
-        createVendors();
-        $offer = priceTimeOffer(Product::factory()->create(), 1, 150);
-
-        expect($offer->refresh()->price_changed_at)->toBeInstanceOf(CarbonImmutable::class);
-    });
-
     it('keeps an explicit time given when the offer is created', function () {
         createVendors();
         travelTo(CarbonImmutable::parse('2026-12-01 09:00:00'));

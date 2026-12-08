@@ -18,13 +18,6 @@ function categoryRuleContext(string $slug, string $name, int $quantity = 12, int
 }
 
 describe('CategoryDiscountRule', function () {
-    it('identifies itself as the line-scope category rule', function () {
-        $rule = new CategoryDiscountRule(['electronics' => 1000]);
-
-        expect($rule->key())->toBe('category')
-            ->and($rule->scope())->toBe(DiscountScope::Line);
-    });
-
     it('applies the mapped rate to a line in a mapped category, labelled with the category name', function () {
         $rule = new CategoryDiscountRule(['electronics' => 1000]);
 

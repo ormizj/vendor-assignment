@@ -473,15 +473,4 @@ describe('the result', function () {
             ->and(array_map(fn (QuotedLine $q): int => $q->line->productId, $quoted))->toBe([3, 1, 2])
             ->and(engineTotals($quoted))->toBe([300, 100, 200]);
     });
-
-    it('never produces a negative line total', function () {
-        $rules = [
-            engineFixedRule('greedy-line', DiscountScope::Line, PHP_INT_MAX),
-            engineFixedRule('greedy-order', DiscountScope::Order, PHP_INT_MAX),
-        ];
-
-        $quoted = (new DiscountEngine($rules))->apply(engineReferenceCart(), new Customer);
-
-        expect(engineTotals($quoted))->each->toBe(0);
-    });
 });

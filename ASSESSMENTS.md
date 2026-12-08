@@ -2161,3 +2161,44 @@ Dusk does the same for a PHP app. Running the tests against a dedicated database
 - One browser difference shows in the keyboard test: on macOS, ArrowDown on a closed `<select>` opens it
   instead of changing it, so the test chooses the customer by typing, as a macOS keyboard user would.
 
+
+## D-52: Each figure is asserted once per layer
+**Decision:** The Pest and Vitest suites prove each behaviour once per layer.
+- **The reference cart** (28785, 11685 and 17100) is checked once in the engine (`DiscountEngineTest`) and
+  once over HTTP. `PlaceOrderTest` checks the exact 201 together with the stored order, sub-order and
+  discount rows, and `QuoteCartTest` checks the exact quote, plus "quote equals order".
+- **Shared fixtures** live in `tests/Pest.php` instead of being copied into each file: `createVendors()`,
+  `productWithOffers()`, `referenceCatalogue()` and `referencePayload()`.
+- **These tests were removed, because they only restated something:**
+  - `OrderFactoryTest`, which tested the test factories rather than the app. Every Feature test that
+    builds an order through them would fail if they broke.
+  - the "identifies itself" tests in the three rule tests. Each rule's `rule_key` and `scope` are asserted
+    in every engine and order test that uses it.
+  - `NotifyVendorJob`'s `tries` and `backoff` constants. That the job is queued is proven by
+    `Queue::assertPushed`.
+  - the `price_changed_at` immutable cast, which is Laravel's own behaviour
+  - the quote's "order-only keys left out" test, which `assertExactJson` already proves
+  - the engine's "never negative" test, which the two clamp tests already prove
+  - two `VendorGrouper` sum checks, which the own-lines test and the per-vendor totals test already prove
+  - a frontend pending-state test, merged into the test that has the same setup
+
+**Context:** A review against `ASSIGNMENT.md` found the suite sound: hand-worked figures, tie-breaks built
+so that only the intended rule explains the result, and role-based queries. It also found it redundant. The
+reference cart was asserted about eight times in the backend, three of them in overlapping `PlaceOrderTest`
+cases. Five files carried their own copy of the vendor fixture. The brief asks for tests of four things:
+grouping, lowest price, discounts and dispatch. Repetition makes those four harder for a reviewer to find.
+
+**Worked example:** the USB-C line's stored discounts (category 1200 and loyalty 540) used to be asserted
+twice in `PlaceOrderTest`, once from the database and once in the exact 201. Its totals (12000, 1740 and
+10260) were asserted three times there. Now one test, "places the reference cart", asserts the 201 and the
+stored rows together. The engine's own reference-cart tests are unchanged.
+
+**Precedent:** the test pyramid (Fowler, Cohn): push detail down to the unit layer, and keep the layers
+above to what only they can see. Laravel's own skeleton puts shared Pest helpers in `tests/Pest.php`.
+
+**Options considered:**
+| Option | Verdict |
+|---|---|
+| **Remove the duplicates, keep every required item in `50-testing.md` (chosen)** | Fewer tests, same coverage of the brief |
+| Leave the suite as it was | Correct, but harder to review, and the fixtures could drift apart |
+| Also cut the API specs in `e2e/` that repeat Pest over HTTP | Deferred: they run against the real stack and `APP_DEBUG=false`, so the overlap is partial. It is a separate decision about D-51 |

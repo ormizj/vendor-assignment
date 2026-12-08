@@ -93,15 +93,6 @@ describe('VendorGrouper', function () {
         }
     });
 
-    it('carries every line into exactly one sub-order', function () {
-        $cart = grouperCart();
-
-        $groups = (new VendorGrouper)->group($cart);
-
-        $lineCount = array_sum(array_map(fn (QuotedSubOrder $g): int => count($g->lines), $groups));
-        expect($lineCount)->toBe(count($cart));
-    });
-
     it('totals each sub-order from its own lines: Vendor A 11685, Vendor B 17100, Vendor C 2500', function () {
         [$vendorA, $vendorB, $vendorC] = (new VendorGrouper)->group(grouperCart());
 
@@ -109,18 +100,6 @@ describe('VendorGrouper', function () {
         expect([$vendorA->subtotal, $vendorA->discountTotal, $vendorA->total])->toBe([13500, 1815, 11685])
             ->and([$vendorB->subtotal, $vendorB->discountTotal, $vendorB->total])->toBe([20000, 2900, 17100])
             ->and([$vendorC->subtotal, $vendorC->discountTotal, $vendorC->total])->toBe([2500, 0, 2500]);
-    });
-
-    it('keeps the sum of sub-order totals equal to the sum of line totals', function () {
-        $cart = grouperCart();
-
-        $groups = (new VendorGrouper)->group($cart);
-
-        $lineTotals = array_sum(array_map(fn (QuotedLine $l): int => $l->total, $cart));
-        $groupTotals = array_sum(array_map(fn (QuotedSubOrder $g): int => $g->total, $groups));
-
-        expect($lineTotals)->toBe(31285)
-            ->and($groupTotals)->toBe(31285);
     });
 
     it('puts a single-vendor cart in a single sub-order', function () {
