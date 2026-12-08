@@ -118,7 +118,8 @@ npm run dev                  # http://localhost:5173
 
 The dev server forwards every `/api` request to `http://127.0.0.1:8000`, where `php artisan serve`
 listens, so the browser sees one origin and there is no CORS setup and no API URL to configure
-(ASSESSMENTS.md D-30).
+(ASSESSMENTS.md D-30). The end-to-end suite points it elsewhere with `API_PROXY_TARGET`, which only the dev
+server reads.
 
 ### Using the app
 1. **Shop (`/`).**
@@ -175,3 +176,25 @@ npm run typecheck
 npm test -- --run
 npm run build
 ```
+
+## End-to-end tests
+[`e2e/`](e2e/README.md) holds a Playwright suite that drives the real application, from the browser
+through the API, the queue and `laravel.log`. It covers every numbered requirement in `ASSIGNMENT.md` and
+every decision in `ASSESSMENTS.md` that can be observed from outside. For the few that can't (such as
+rules being resolved from config), `e2e/README.md` names the Pest test that covers them instead.
+
+It starts its own API (`:8100`, with its own `e2e.sqlite`) and its own Vite server (`:5180`), so it doesn't
+need the servers and database above and never touches them. You only need the backend and frontend
+installed. Its vendor notifications go to the same `backend/storage/logs/laravel.log`, marked `e2e.INFO`
+rather than `local.INFO`, so filter on that to tell them apart.
+```sh
+cd e2e
+npm install
+npx playwright install chromium
+npm test                       # about 3 minutes; npm run report opens the results
+npm run typecheck
+npm run lint
+```
+`npx playwright test --grep @D-38` runs only the tests that prove one decision; `--grep @A-FE5` runs one
+requirement. The tags are mapped in [`e2e/README.md`](e2e/README.md), and the reasoning is ASSESSMENTS.md
+D-51.

@@ -45,17 +45,19 @@ The reasoning behind each decision is in `ASSESSMENTS.md`.
   replays the first order; the same key with a different cart is a 422.
 
 ## Commands
-| | Backend (`cd backend`) | Frontend (`cd frontend`) |
-|---|---|---|
-| Install | `composer install && cp .env.example .env && php artisan key:generate` | `npm install` |
-| DB | `touch database/database.sqlite && php artisan migrate:fresh --seed` | — |
-| Run | `php artisan serve` · `php artisan queue:work` | `npm run dev` |
-| Test | `php artisan test` | `npm test -- --run` |
-| Quality | `vendor/bin/pint --test` · `vendor/bin/phpstan analyse --memory-limit=1G` | `npm run lint` (ESLint and Prettier) · `npm run typecheck` · `npm run build` |
+| | Backend (`cd backend`) | Frontend (`cd frontend`) | End to end (`cd e2e`) |
+|---|---|---|---|
+| Install | `composer install && cp .env.example .env && php artisan key:generate` | `npm install` | `npm install && npx playwright install chromium` |
+| DB | `touch database/database.sqlite && php artisan migrate:fresh --seed` | — | its own `e2e.sqlite`, seeded by `npm test` |
+| Run | `php artisan serve` · `php artisan queue:work` | `npm run dev` | starts its own stack on `:8100` and `:5180` |
+| Test | `php artisan test` | `npm test -- --run` | `npm test` (`--grep @D-38` for one decision) |
+| Quality | `vendor/bin/pint --test` · `vendor/bin/phpstan analyse --memory-limit=1G` | `npm run lint` (ESLint and Prettier) · `npm run typecheck` · `npm run build` | `npm run lint` (Prettier) · `npm run typecheck` |
 
 PHP 8.4 and Composer come from php.new (`~/.config/herd-lite/bin`); add that directory to `PATH` if a
 shell can't find `php`. The backend is implemented (Laravel 13, Pest, SQLite). The frontend is a Vite 8,
-React 19 and TypeScript app tested with Vitest; it needs Node 22.22.2+, 24.15+ or 26+ (D-42). Keep this table
+React 19 and TypeScript app tested with Vitest; it needs Node 22.22.2+, 24.15+ or 26+ (D-42). The
+Playwright suite in `e2e/` runs both apps end to end on an isolated stack (D-51); `e2e/README.md` maps
+its tags to the brief and the decisions. Keep this table
 and `README.md` in step with the real scripts.
 
 ## Agents

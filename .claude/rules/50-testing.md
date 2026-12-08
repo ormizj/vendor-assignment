@@ -3,6 +3,7 @@ paths:
   - "backend/tests/**"
   - "frontend/src/**/*.test.ts"
   - "frontend/src/**/*.test.tsx"
+  - "e2e/**"
 ---
 
 # Testing
@@ -70,3 +71,18 @@ paths:
   - the order submit flow: the button is disabled while pending, an error is shown, and a success screen
     shows the sub-orders
 - Mock the API at the `api/client.ts` boundary. Query by role or label, not by class name.
+
+## End to end: Playwright (`e2e/`, ASSESSMENTS.md D-51)
+- **Real stack first.** A test talks to the real API, database, queue and log. Use `page.route` only for a
+  state the seeded app can't produce: a held or failed response, a timeout, or an inconsistent quote.
+- **Change data the way an admin would:** through Eloquent with `php()` in `support/backend.ts`, so
+  observers run. Never edit the app to make it testable.
+- **Reseed** (`resetDatabase()`) before any test that depends on order ids, order counts or loyalty.
+- **Expected figures are worked out by hand** in `support/seed.ts`, with the arithmetic in a comment. Never
+  read them back from the API under test.
+- **Locate by role and label** through `ShopUi` (`support/ui.ts`), never by class. Use the app's own
+  characters: `−` (U+2212) and `…` (U+2026).
+- **Tag every test** with what it proves: `@A-FE1` to `@A-FE6`, `@A-BE1` to `@A-BE7`, `@A-BONUS-*`, and
+  `@D-NN`. Keep `e2e/README.md`'s matrix in step.
+- **A console error or warning fails a UI test.** A test that provokes a failed request sets
+  `test.use({ allowConsoleErrors: true })`.

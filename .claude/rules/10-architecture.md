@@ -4,6 +4,7 @@
 ```
 backend/    Laravel API (PHP), Pest tests
 frontend/   Vite + React + TypeScript SPA, Vitest tests
+e2e/        Playwright end-to-end suite on an isolated stack (D-51)
 docs/       Architecture narrative (BACKEND-ARCHITECTURE.md)
 ASSIGNMENT.md  ASSESSMENTS.md  README.md
 ```

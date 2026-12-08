@@ -7,8 +7,11 @@ Run these checks for every part you changed. Report the actual result; never cla
 |---|---|
 | backend | `php artisan test`, `vendor/bin/pint --test`, `vendor/bin/phpstan analyse --memory-limit=1G` |
 | frontend | `npm run lint`, `npm run typecheck`, `npm test -- --run`, `npm run build` |
+| e2e (`cd e2e`), after any change to behaviour in `backend/` or `frontend/`, or to `e2e/` itself | `npm run lint`, `npm run typecheck`, `npm test` |
 
-- After any UI change, smoke-test the full flow in a browser with the **Playwright MCP**: products → cart →
+- The e2e suite starts its own servers and database (ASSESSMENTS.md D-51), so it runs while your dev
+  servers are up. A new behaviour gets an e2e test tagged with the decision or requirement it proves.
+- After any UI change, also smoke-test the full flow in a browser with the **Playwright MCP**: products → cart →
   review (quote) → submit → order view. Check that `NotifyVendorJob` log lines appear in
   `backend/storage/logs/laravel.log` after running the queue worker.
 
