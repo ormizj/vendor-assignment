@@ -571,7 +571,8 @@ This is the reference cart from §7. For brevity, Vendor A's Notebook item and V
 | 404 | Unknown order id (`{"message": "Order not found."}`, never the model class); a non-numeric id, one longer than 18 digits, or an unknown `/api/*` route (Laravel's route-not-found message) | `findOrFail`, the route's `[0-9]{1,18}` constraint (D-27); JSON rendering in `bootstrap/app.php` (D-36) |
 | 500 | An unexpected failure. The transaction rolls back and no job is queued | No stack trace leaks as long as `APP_DEBUG` is false, which a deployment must ensure: `config/app.php` defaults it to false when unset, and `.env.example` turns it on for local development |
 
-**One origin, no CORS (D-30):** the Vite dev server proxies `/api` to `http://127.0.0.1:8000`, and
+**One origin, no CORS (D-30):** the Vite dev server proxies `/api` to `http://127.0.0.1:8000` (the e2e
+suite moves it to its own API with `API_PROXY_TARGET`, D-51), and
 `api/client.ts` calls relative `/api/...` paths, so the browser only ever talks to one origin. Laravel's
 built-in `HandleCors` stays at its framework defaults (`api/*`, any origin, no credentials) and no
 `config/cors.php` is published; nothing depends on it. In production a reverse proxy would serve the SPA and

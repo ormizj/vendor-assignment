@@ -31,6 +31,8 @@ src/
   the Laravel `message` and `errors`. Components and hooks never call `fetch`.
 - **Relative `/api` paths.** The client calls `/api/...` on its own origin. In development `vite.config.ts`
   proxies `/api` to `http://127.0.0.1:8000` (D-30), so there is no API base-URL variable and no CORS setup.
+  The e2e suite overrides the proxy target with `API_PROXY_TARGET`, read only by the dev server (D-51);
+  never add a `VITE_` API URL.
 - **Never calculate money.** Prices, discounts and totals come from the API, through the quote endpoint for
   the review step and the order response afterwards. `formatMoney(cents, currency)` is the only money helper.
 - **Cart state:** use a reducer with context. Its state is the API's request body plus `checkout_key`, saved

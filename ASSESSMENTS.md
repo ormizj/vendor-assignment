@@ -332,6 +332,12 @@ registration. The folder follows the test's needs; see `50-testing.md`.
 The full flow, including the vendor-notification log lines, is checked in a browser with the Playwright MCP
 (`80-workflow.md`).
 
+**End to end, as built** (Playwright, D-51): a committed suite in `e2e/` drives the real browser, Vite
+proxy, API, database, queue and `laravel.log` on its own stack. It covers each numbered item in
+`ASSIGNMENT.md` and each decision that can be observed from outside. For the rest, such as rules resolved
+from config, it names the Pest test that covers them. `e2e/README.md` maps every test tag to what it
+proves.
+
 ## D-11: AI tooling committed with the submission
 **Decision:** We commit `.claude/` (the rules, skills, subagents and settings), `.mcp.json` and
 `CLAUDE.md`.
@@ -908,6 +914,11 @@ strict `cors.php` listing its own origin.
 **Trade-offs:** The frontend only works through the Vite dev server or a proxy in front of it. Opening the
 built `dist/` from the file system would not reach the API. `curl` and other tools call `:8000` directly, as
 in the README.
+
+**Update (D-51):** the proxy target can be overridden with `API_PROXY_TARGET`, which the end-to-end suite
+uses to point its own dev server at its own API on `:8100`. The variable is read by `vite.config.ts` in Node.
+It is not a `VITE_` variable, so it never reaches the browser bundle. The SPA still calls only its own
+origin, and the default is still `http://127.0.0.1:8000`.
 
 ## D-31: A quantity threshold counts one line's units, and the highest tier met applies
 **Decision:** `QuantityThresholdDiscountRule` looks only at the quantity on one cart line, which is one
@@ -2059,3 +2070,88 @@ one sub-order.
 - Adding stock later is a step between `QuoteCart` and `OrderPlacer` (`docs/BACKEND-ARCHITECTURE.md` §11).
   The capped model fits there without changing the response shape; splitting a line across vendors does
   not.
+
+## D-51: A committed Playwright suite runs the whole stack end to end
+**Decision:** `e2e/` is its own small npm package (`@playwright/test`, TypeScript, Prettier). Its tests
+drive the real application:
+- Chromium runs the SPA, which goes through the Vite proxy to the Laravel API, SQLite and the database queue.
+- The tests read the `NotifyVendorJob` lines from `storage/logs/laravel.log`.
+- `npm test` starts an isolated stack, so the developer's own app and database are never touched:
+  - the API on `127.0.0.1:8100`, with `APP_ENV=e2e`, `APP_DEBUG=false`, `QUEUE_CONNECTION=database` and
+    `DB_DATABASE=backend/database/e2e.sqlite`, migrated and seeded fresh
+  - Vite on `:5180`, pointed at that API with `API_PROXY_TARGET` (D-30)
+- The suite runs in Chromium, with one worker. A test that depends on order counts, loyalty or order ids
+  reseeds first, which takes about 0.15 s.
+- Every test is tagged with the `ASSIGNMENT.md` item (`@A-FE5`) and the decisions (`@D-38`) it proves.
+  `e2e/README.md` holds the resulting matrix, and names the few decisions that can't be observed from
+  outside, with the Pest test that covers each.
+
+**Context:** Pest boots the app with a sync queue and factories; Vitest mocks `api/client.ts`. Each is
+thorough, but neither runs the whole chain. Until now that chain was checked by hand: the `e2e-smoke` agent
+drove the Playwright MCP, and left nothing a reviewer could re-run. Before handover the project needed a
+repeatable proof of the brief's whole flow:
+- products → cart → review → submit → order
+- one notification per sub-order in `laravel.log`
+- every observable decision, including the error and retry paths
+
+**Worked example:** the reference cart, end to end (`tests/ui/journey.spec.ts`):
+1. Dana adds 12 USB-C cables, 2 Headphones and 3 Notebooks. The cart shows $287.85.
+2. The review shows the server's quote verbatim: Vendor A $116.85 and Vendor B $171.00.
+3. Place order returns 201 and opens `/orders/4`, where both sub-orders show "Pending notification".
+4. `php artisan queue:work --stop-when-empty` writes exactly two lines:
+   `e2e.INFO: Vendor notified of sub-order {"order_id":4,"sub_order_id":4,…,"item_count":2,"total":11685}`
+   and the same for Vendor B with 17100.
+5. Refresh status shows "Vendor notified" twice.
+
+**Why:**
+- It is the only check that runs the brief's whole flow as a reviewer would, and it runs it every time.
+- It proves what the other suites can't see:
+  - the Vite proxy
+  - the database queue and the worker
+  - the log line itself
+  - idempotency across a lost answer
+  - the 30-second limit
+  - that the screen shows the server's figures verbatim
+- Keeping it on its own stack means it can run beside a developer's app, and give the same result every
+  run.
+
+**Precedent:** Playwright's own `webServer` configuration exists to start the app under test, and Laravel
+Dusk does the same for a PHP app. Running the tests against a dedicated database and a production-like
+`APP_DEBUG=false` is the usual way to keep end-to-end runs repeatable and honest about error output.
+
+**Options considered:**
+| Option | Verdict |
+|---|---|
+| **A root `e2e/` package against the real stack (chosen)** | Crosses both apps, so it lives in neither. The frontend's Vitest pattern, ESLint, tsconfig and Prettier stay as they are |
+| Inside `frontend/` | Vitest's default pattern would run `*.spec.ts`. The suite needs Node globals, its own tsconfig, and ignores in three configs. It also tests the backend as much as the SPA |
+| The MCP smoke run only | Not repeatable or reviewable, and it covers one happy path |
+| Mocking the API throughout (`page.route`) | Fast, but it repeats what Vitest already does and can't prove the queue, the log, idempotency or the transaction |
+| Cypress | Needs its own runner and has no multi-server `webServer`. The project already uses Playwright through MCP |
+| Laravel Dusk | PHP-side, and it would need the SPA built into Laravel. The SPA is a separate app (D-01) |
+
+**How the hard cases are reached, without test-only code in the app:**
+- `page.route` is used only for states the seeded app can't produce:
+  - a held response, to see loading states and the locks
+  - a 500, a lost connection, or an answer that arrives after 30 seconds (D-49)
+  - a deliberately inconsistent quote, which must render unchanged
+- **A lost answer:** the test forwards the request to the real API with `route.fetch()`, so the order
+  commits, then replaces the answer. That is how the retry is proved to replay the same order.
+- **Changes no endpoint makes,** such as a price change, a rename, or a product losing its last offer, go
+  through `php artisan tinker` and Eloquent, so `VendorOfferObserver` still restarts an offer's clock (D-35).
+
+**Two details matter:**
+- `php artisan serve` runs with `--no-reload`. Without it, `serve` drops `DB_DATABASE` from the PHP server
+  it starts, and the suite would silently use the developer's database.
+- Vite 8 refuses a second dev server for one project, so the suite's server runs with `--bypass-lock`. Its
+  own port and its own API keep it apart from the developer's.
+
+**Trade-offs:**
+- The suite takes about three minutes. A real 30-second wait proves D-49, and each stateful test reseeds.
+- It needs PHP and Node on the machine, like the apps themselves.
+- It is one more package to install.
+- It shares `storage/logs/laravel.log` with the developer's app, because Laravel's log path is fixed. Its
+  lines are marked `e2e.INFO`, and the suite reads only what it wrote after its own offset.
+- Chromium only. The app uses no browser-specific API beyond `crypto.randomUUID()`, and its absence is tested.
+- One browser difference shows in the keyboard test: on macOS, ArrowDown on a closed `<select>` opens it
+  instead of changing it, so the test chooses the customer by typing, as a macOS keyboard user would.
+
