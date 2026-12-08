@@ -2018,3 +2018,44 @@ none. The frontend audit found the gap, and the user chose to add a limit rather
 - `AbortSignal.timeout` needs Chrome 103, Firefox 100 or Safari 16 or later, which Vite 8's default
   browser targets already exceed. An older browser would throw inside the submit's `try` and show the
   generic failure.
+
+## D-50: A vendor offer has no stock limit
+**Decision:** A vendor offer is a price only: vendor, product and unit price, with no stock or quantity
+column. Every offer is treated as able to supply any quantity, so the lowest offer supplies every unit of
+its product. The only limit on a line is the quantity validation, 1 to 9999 (D-21).
+
+**Context:** The brief asks for "the best price per product (lowest) from available vendors" and says
+nothing about stock or inventory. Without stock, the lowest offer is the lowest for the 1st unit and the
+last, so one product always maps to one vendor and one cart line (D-14).
+
+**Worked example** (vendor 1 offers the item at $10 and could really ship 5; vendor 2 offers $11 and could
+ship 20; the customer asks for 25):
+| Model | Result |
+|---|---|
+| **No stock (chosen)** | One line, 25 × $10 = $250, all in vendor 1's sub-order |
+| One vendor per product, capped by its stock | 422 above 5 units ("only 5 available"); the customer can buy at most 5 |
+| Fill from the cheapest, then the next | 5 × $10 from vendor 1 plus 20 × $11 from vendor 2 = $270, across two sub-orders |
+
+**Real-world precedent:**
+- Amazon's Buy Box picks one seller per product; the quantity is capped by that seller's stock, and other
+  sellers' offers are bought separately.
+- Exchange order books fill a large order across price levels ("walking the book"), the second model; in
+  retail this is rare.
+
+**Options considered:**
+| Option | Verdict |
+|---|---|
+| **No stock (chosen)** | Matches the brief exactly: lowest price per product, one vendor per product |
+| A stock column, capping the line at the winning vendor's stock | Needs stock data, a reservation inside the order transaction and a new 422; none of it is in the brief |
+| Splitting a line across vendors by stock | A product could span two sub-orders, so the line becomes product plus vendor; the quantity rule would need a new answer (25 units in total, or 5 and 20); the response shape, the item snapshots, the SPA's types and the tests would all change |
+
+**Why:** The brief defines vendor selection by price alone, and the scope rule is to build only what it
+asks for. With no stock, the pipeline stays one offer per product (D-35), and a line's discounts belong to
+one sub-order.
+
+**Trade-offs:**
+- An order can ask a vendor for more than it could really ship. In a real marketplace the vendor would
+  reject or part-fill the sub-order after `NotifyVendorJob`.
+- Adding stock later is a step between `QuoteCart` and `OrderPlacer` (`docs/BACKEND-ARCHITECTURE.md` §11).
+  The capped model fits there without changing the response shape; splitting a line across vendors does
+  not.
